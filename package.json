@@ -1,0 +1,33 @@
+{
+  "name": "opensensor-validator",
+  "version": "0.1.0",
+  "description": "Checks an OpenSensor store, its STAC documents and its Parquet files",
+  "private": true,
+  "type": "module",
+  "license": "CC-BY-4.0",
+  "engines": { "node": ">=24" },
+  "bin": { "opensensor-validator": "bin/cli.mjs" },
+  "exports": {
+    ".": "./src/index.mjs",
+    "./core": "./src/core/validate.mjs",
+    "./rules": "./src/core/rules.mjs",
+    "./report.schema.json": "./schema/report.schema.json",
+    "./spec.json": "./spec.json"
+  },
+  "scripts": {
+    "check": "node bin/cli.mjs",
+    "test": "node --test test/*.test.mjs",
+    "rules": "node scripts/rules.mjs",
+    "vendor": "node scripts/vendor.mjs"
+  },
+  "dependencies": {
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "h3-js": "4.5.0",
+    "hyparquet": "1.32.0",
+    "hyparquet-compressors": "1.1.3"
+  },
+  "devDependencies": {
+    "hyparquet-writer": "0.18.0"
+  }
+}
