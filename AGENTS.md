@@ -4,10 +4,11 @@ A command and a library that check an OpenSensor store. Read [README.md](README.
 
 | Path | What |
 | --- | --- |
-| `.github/workflows/test.yml` | The tests on Node 22 and 24, for each pull request and each push to main |
+| `.github/workflows/test.yml` | The tests on Node 22, 24 and 26, for each pull request and each push to main |
 | `spec.json` | The only pin of stac-opensensor and of the STAC schemas, each file with its SHA-256 |
 | `vendor/` | Those files, byte for byte. Never edit them. `npm run vendor -- --check` compares them |
 | `src/core/rules.mjs` | The rule table. `npm run rules` writes RULES.md from it |
+| `src/index.mjs` | The public API, as README.md lists it |
 | `src/core/validate.mjs` | The entry points, the options and the root Catalog |
 | `src/core/thing.mjs` | One Thing, its Catalogs, its files and the files against each other |
 | `src/core/file.mjs` | One data file and its File Item, footer first, then rows |
@@ -20,6 +21,7 @@ A command and a library that check an OpenSensor store. Read [README.md](README.
 | `test/rules.test.mjs` | One broken store per case, with the exact rules it must give |
 | `test/http.test.mjs` | The web side, with the store of `test/web.mjs` that stands in for fetch |
 | `test/guards.test.mjs` | Hostile documents, listings, files, folders and options |
+| `test/package.test.mjs` | The files of the npm package, its `exports`, and a run from the packed files alone |
 | `test/fixtures/` | Four real files of two boards, see its README.md |
 
 ## Rules
@@ -43,6 +45,7 @@ A command and a library that check an OpenSensor store. Read [README.md](README.
 - The time limit of a run cannot stop work that does not wait for a read. So a check whose time grows with the square of
   its input needs a limit on the input.
 - A new option is documented in README.md. An unknown one is refused.
+- The public API in `src/index.mjs` and the `exports` map are a contract with opensensor-registry. Change them together.
 - A caller can change a severity but never switch a rule off, and the report always names the change.
 - The tool never writes to a store.
 - The spec moves with `npm run vendor -- --commit <40 hex>`. opensensor-registry pins the same commit in its own
