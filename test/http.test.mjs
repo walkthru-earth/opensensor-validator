@@ -1,0 +1,167 @@
+// A public store over https, with a stand-in for fetch, so no test needs a network.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { EntryError, exitCodeOf, validate } from '../src/index.mjs';
+import { CORES3, Copy, DAY, EPAPER, FILE, MONTH } from './store.mjs';
+
+const HOST = 'https://data.source.coop';
+const PREFIX = 'opensensor-space/dev/';
+const BASE = `${HOST}/walkthru-earth/${PREFIX}`;
+const limits = { waitMs: 1, tries: 2 };
+const newRules = (report) => Object.keys(report.summary.by_rule).map((id) => id.slice(4)).filter((r) => !['COL-006', 'PQT-011'].includes(r)).sort();
+
+// Serves the copy as a store of one bucket. special answers a path in its own way.
+const server = (store, { list = true, range = true, pageSize = 7, special = () => undefined } = {}) => {
+  const seen = [];
+  const fetcher = async (href, { headers, redirect, credentials }) => {
+    assert.equal(redirect, 'manual');
+    assert.equal(credentials, 'omit');
+    const url = new URL(href);
+    seen.push({ href, range: headers.range });
+    const own = special(url, headers);
+    if (own) return own;
+    if (url.origin !== HOST) throw new Error(`the test store was asked for ${href}`);
+    if (url.searchParams.has('list-type')) {
+      if (!list) return new Response('no', { status: 403 });
+      assert.equal(url.pathname, '/walkthru-earth');
+      const prefix = url.searchParams.get('prefix');
+      const keys = store.files().map((path) => PREFIX + path).filter((key) => key.startsWith(prefix));
+      if (url.searchParams.has('delimiter')) {
+        const folders = [...new Set(keys.map((key) => key.slice(prefix.length)).filter((key) => key.includes('/')).map((key) => key.split('/')[0]))];
+        return new Response(`<ListBucketResult><IsTruncated>false</IsTruncated>${folders.map((f) => `<CommonPrefixes><Prefix>${prefix}${f}/</Prefix></CommonPrefixes>`).join('')}</ListBucketResult>`);
+      }
+      const from = Number(url.searchParams.get('continuation-token') ?? 0);
+      const page = keys.slice(from, from + pageSize).map((key) => `<Contents><Key>${key}</Key><Size>${store.read(key.slice(PREFIX.length)).length}</Size></Contents>`);
+      const more = from + pageSize < keys.length;
+      return new Response(`<ListBucketResult><IsTruncated>${more}</IsTruncated>${more ? `<NextContinuationToken>${from + pageSize}</NextContinuationToken>` : ''}${page.join('')}</ListBucketResult>`);
+    }
+    const path = decodeURIComponent(url.pathname).slice(`/walkthru-earth/${PREFIX}`.length);
+    if (!store.files().includes(path)) return new Response('', { status: 404 });
+    const bytes = store.read(path);
+    const wanted = range && /^bytes=-(\d+)$/.exec(headers.range ?? '');
+    if (!wanted) return new Response(bytes);
+    const start = Math.max(0, bytes.length - Number(wanted[1]));
+    return new Response(bytes.subarray(start), { status: 206, headers: { 'content-range': `bytes ${start}-${bytes.length - 1}/${bytes.length}` } });
+  };
+  return { fetcher, seen };
+};
+
+test('the web store gives the findings of the local folder', async (t) => {
+  const store = new Copy(t);
+  const { fetcher, seen } = server(store);
+  for (const mode of ['json', 'header', 'deep']) {
+    const web = await validate(BASE, { mode, fetcher, limits });
+    const local = await validate(store.root, { mode });
+    assert.deepEqual(web.findings.map((f) => [f.rule, f.path]), local.findings.map((f) => [f.rule, f.path]), mode);
+    assert.equal(web.result, 'pass');
+    assert.equal(web.listing, true);
+  }
+  assert.ok(seen.every(({ href }) => href.startsWith(HOST)));
+});
+
+test('header mode asks for the end of each Parquet file only', async (t) => {
+  const store = new Copy(t);
+  const { fetcher, seen } = server(store);
+  await validate(BASE, { fetcher, limits: { ...limits, concurrency: 1 } });
+  const reads = seen.filter(({ href }) => href.endsWith('.parquet'));
+  assert.ok(reads.every(({ range }) => /^bytes=-\d+$/.test(range)));
+  // The Site1 footer is longer than the first guess, so it takes a second request.
+  assert.equal(reads.length, 5);
+});
+
+test('the catalog, a Thing folder and a Collection are all targets', async (t) => {
+  const { fetcher } = server(new Copy(t));
+  for (const [target, things] of [['catalog.json', 2], [`${EPAPER}/`, 1], [`${EPAPER}/collection.json`, 1]]) {
+    const report = await validate(BASE + target, { fetcher, limits });
+    assert.equal(report.counts.things, things, target);
+    assert.equal(report.result, 'pass', target);
+  }
+});
+
+test('an unlinked file is a finding with a listing and a stale Catalog without one', async (t) => {
+  const store = new Copy(t);
+  store.json(`${MONTH}/catalog.json`, (d) => { d.links.pop(); });
+  const listed = await validate(BASE, { fetcher: server(store).fetcher, limits });
+  assert.deepEqual(newRules(listed), ['LNK-002']);
+  for (const options of [{ list: false, fetcher: server(store).fetcher }, { fetcher: server(store, { list: false }).fetcher }]) {
+    const blind = await validate(BASE, { ...options, limits });
+    assert.deepEqual(newRules(blind), ['CRL-004', 'LNK-005']);
+    assert.equal(blind.listing, false);
+  }
+});
+
+test('an unlinked Thing is found by the listing', async (t) => {
+  const store = new Copy(t);
+  store.json('catalog.json', (d) => { d.links = d.links.filter((l) => !l.href.includes(EPAPER)); });
+  assert.deepEqual(newRules(await validate(BASE, { fetcher: server(store).fetcher, limits })), ['LNK-004']);
+});
+
+test('a linked Item or data file that answers 404 is a finding', async (t) => {
+  const store = new Copy(t);
+  store.remove(`${FILE}.json`);
+  store.remove(`${DAY}/data_0300.parquet`);
+  const report = await validate(BASE, { list: false, fetcher: server(store).fetcher, limits });
+  assert.deepEqual(newRules(report), ['CRL-004', 'LNK-001', 'LNK-005', 'PAR-001']);
+});
+
+test('a host that ignores ranges is named', async (t) => {
+  assert.deepEqual(newRules(await validate(BASE, { fetcher: server(new Copy(t), { range: false }).fetcher, limits })), ['CRL-005']);
+});
+
+test('a read that fails is incomplete and not a fault of the store', async (t) => {
+  const special = (url) => (url.pathname.endsWith('data_0315.parquet') ? new Response('', { status: 503 }) : undefined);
+  const { fetcher, seen } = server(new Copy(t), { special });
+  const report = await validate(BASE, { fetcher, limits });
+  assert.deepEqual(newRules(report), ['CRL-001']);
+  assert.equal(report.result, 'incomplete');
+  assert.equal(exitCodeOf(report), 2);
+  assert.equal(seen.filter(({ href }) => href.endsWith('data_0315.parquet')).length, 2);
+});
+
+test('a redirect to another host is refused unless it is allowed', async (t) => {
+  const store = new Copy(t);
+  const special = (url) => {
+    if (url.host === 'cdn.example.org') return new Response(store.read(`${FILE}.json`));
+    return url.pathname.endsWith('data_0315.json') ? new Response('', { status: 302, headers: { location: 'https://cdn.example.org/x.json' } }) : undefined;
+  };
+  const closed = server(store, { special });
+  assert.deepEqual(newRules(await validate(BASE, { fetcher: closed.fetcher, limits })), ['CRL-001']);
+  assert.ok(closed.seen.every(({ href }) => href.startsWith(HOST)));
+  const open = await validate(BASE, { fetcher: server(store, { special }).fetcher, limits, allowHosts: ['cdn.example.org'] });
+  assert.deepEqual(newRules(open), []);
+});
+
+test('a redirect to http or to the local network is refused', async (t) => {
+  for (const location of ['http://data.source.coop/x', 'https://127.0.0.1/x', 'https://[::1]/x', 'https://localhost/x']) {
+    const special = (url) => (url.pathname.endsWith('data_0315.json') ? new Response('', { status: 302, headers: { location } }) : undefined);
+    const { fetcher, seen } = server(new Copy(t), { special });
+    assert.deepEqual(newRules(await validate(BASE, { fetcher, limits, allowHosts: ['example.org'] })), ['CRL-001']);
+    assert.ok(seen.every(({ href }) => href.startsWith(HOST)));
+  }
+});
+
+test('a child link of the root is the only way to another host', async (t) => {
+  const store = new Copy(t);
+  const root = JSON.stringify({
+    ...JSON.parse(store.read('catalog.json')),
+    links: [{ rel: 'child', href: `${BASE}${CORES3}/collection.json`, type: 'application/json', title: 'Site1' }],
+  });
+  const special = (url) => (url.host === 'network.example.org' ? new Response(url.pathname === '/catalog.json' ? root : '', { status: url.pathname === '/catalog.json' ? 200 : 404 }) : undefined);
+  const report = await validate('https://network.example.org/', { fetcher: server(store, { special }).fetcher, limits });
+  assert.equal(report.counts.things, 1);
+  assert.equal(report.counts.data_files, 1);
+  assert.ok(report.findings.some((f) => f.path === `${BASE}${CORES3}/collection.json`));
+});
+
+test('a document that is too large is a finding, and the read stops', async (t) => {
+  const special = (url) => (url.pathname.endsWith('data_0315.json') ? new Response(new Uint8Array(3 * 1024 * 1024)) : undefined);
+  assert.deepEqual(newRules(await validate(BASE, { fetcher: server(new Copy(t), { special }).fetcher, limits })), ['DOC-001']);
+});
+
+test('a target that cannot be read is an error of the call', async (t) => {
+  const store = new Copy(t);
+  const { fetcher } = server(store);
+  for (const target of ['http://data.source.coop/x/', 'https://10.0.0.1/x/', 'https://user:pw' + '@example.org/', `${BASE}catalog.json?x=1`, `${BASE}nothing/`, 's3://bucket/x', '/no/such/folder']) {
+    await assert.rejects(validate(target, { fetcher, limits }), EntryError, target);
+  }
+});
