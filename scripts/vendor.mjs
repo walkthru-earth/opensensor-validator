@@ -27,6 +27,7 @@ const raw = pin.repository.replace('https://github.com/', 'https://raw.githubuse
 const wanted = [
   ...Object.entries(pin.files).map(([name, digest]) => ({ url: `${raw}/${pin.commit}/${name}`, file: specPath(name), digest, name })),
   ...Object.entries(pin.schemas).map(([url, digest]) => ({ url, file: schemaPath(url), digest })),
+  ...Object.entries(pin.licenses).map(([name, { url, sha256: digest }]) => ({ url, file: join(root, 'vendor/licenses', name), digest })),
 ];
 const problems = [];
 for (const { url, file, digest, name } of wanted) {

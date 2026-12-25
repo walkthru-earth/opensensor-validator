@@ -42,5 +42,19 @@
     "https://stac-extensions.github.io/storage/v2.0.0/platforms/ms-azure.json": "709189a16f07f112d0dfcfe5034dca6152d0e02aca50c091f07dedeb96a0155d",
     "https://stac-extensions.github.io/storage/v2.0.0/schema.json": "c0e2720fd4e1ced70c32f1880ca304d997267b2f0bdfbeda64b5e8a3dbdfe9e0",
     "https://stac-extensions.github.io/table/v1.3.0/schema.json": "582c471aa42f24864effb6a826dfd51495d04b3f73f11a20eb24c83496e78d26"
+  },
+  "licenses": {
+    "stac-spec-LICENSE.txt": {
+      "url": "https://raw.githubusercontent.com/radiantearth/stac-spec/v1.1.0/LICENSE",
+      "sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1"
+    },
+    "apache-2.0-LICENSE.txt": {
+      "url": "https://raw.githubusercontent.com/stac-extensions/table/v1.3.0/LICENSE",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    },
+    "geojson-schema-LICENSE.md": {
+      "url": "https://raw.githubusercontent.com/geojson/schema/268ba0af5f8f2c455dd0032caca10403b8bf74cc/license.md",
+      "sha256": "1cde2b2cc000fdc8edaeb8811ddf43f6a4470e0ab55abf27a8f4ed1d399ae018"
+    }
   }
 }
