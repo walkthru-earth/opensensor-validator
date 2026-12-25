@@ -5,6 +5,10 @@
   "private": true,
   "type": "module",
   "license": "CC-BY-4.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/walkthru-earth/opensensor-validator.git"
+  },
   "engines": {
     "node": ">=22"
   },
@@ -16,8 +20,19 @@
     "./core": "./src/core/validate.mjs",
     "./rules": "./src/core/rules.mjs",
     "./report.schema.json": "./schema/report.schema.json",
-    "./spec.json": "./spec.json"
+    "./spec.json": "./spec.json",
+    "./package.json": "./package.json"
   },
+  "files": [
+    "bin/",
+    "schema/",
+    "src/",
+    "vendor/",
+    "spec.json",
+    "LICENSE",
+    "RULES.md",
+    "THIRD_PARTY_NOTICES.md"
+  ],
   "scripts": {
     "check": "node bin/cli.mjs",
     "test": "node --test test/*.test.mjs",
