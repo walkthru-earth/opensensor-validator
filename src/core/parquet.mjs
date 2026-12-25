@@ -1,14 +1,12 @@
 // Reads the footer of a Parquet file, and its rows for deep mode.
-import { parquetMetadata, parquetReadObjects } from 'hyparquet';
-import { compressors } from 'hyparquet-compressors';
-import { TooLarge } from './http.mjs';
+import { parquetMetadata } from 'hyparquet';
+import { readColumn } from 'hyparquet/src/column.js';
+import { deserializeTCompactProtocol } from 'hyparquet/src/thrift.js';
+import { LIMITS, TooLarge, Unread } from './http.mjs';
+import { MAGIC, checkPages, checkShape, checkStatistics, compressors, rangeOf, skimStruct } from './pages.mjs';
 
 // Times stay int64 microseconds, since a Date keeps only milliseconds.
 const parsers = { timestampFromMicroseconds: (us) => us };
-const MAGIC = 0x31524150; // PAR1, little endian
-// A file holds 15 minutes. This is far above one row per 10 seconds, and it bounds the memory of a hostile file.
-export const MAX_ROWS = 100_000;
-const MAX_UNPACKED = 256 * 1024 * 1024;
 
 const viewOf = (bytes) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 const lengthOf = (bytes) => {
@@ -31,17 +29,24 @@ export const readFooter = async (store, path, hint, whole = false) => {
   }
   if (part === null) return null;
   const need = lengthOf(part.bytes);
+  if (need > part.size) throw new Error('the footer length is larger than the file');
   if (need > limits.footerBytes) throw new TooLarge(`the footer of ${need} bytes is larger than ${limits.footerBytes}`);
-  if (part.size !== undefined && need > part.size) throw new Error('the footer length is larger than the file');
   if (need > part.bytes.length) {
-    if (part.whole) throw new Error('the footer length is larger than the file');
-    part = await store.tail(path, need);
-    if (part === null || part.bytes.length < need) throw new Error('the footer could not be read in full');
+    // The file was there a moment ago. When it is gone or another one now, that is a read that failed and not a fault.
+    const again = await store.tail(path, need);
+    const end = (bytes) => bytes.subarray(-8).join();
+    if (again === null || again.size !== part.size || again.bytes.length < need || end(again.bytes) !== end(part.bytes)) {
+      throw new Unread('the file went away or changed between two reads of its footer');
+    }
+    part = again;
   }
   hint.bytes = Math.max(hint.seen ? hint.bytes : 0, need + 256);
   hint.seen = true;
+  skimStruct(viewOf(part.bytes), part.bytes.length - need);
+  checkStatistics(deserializeTCompactProtocol({ view: viewOf(part.bytes), offset: part.bytes.length - need }));
   // geoparquet false keeps the type the schema has. Otherwise a geo key alone would make a column a GEOMETRY.
   const metadata = parquetMetadata(part.bytes, { parsers, geoparquet: false });
+  checkShape(metadata);
   return { ...part, metadata };
 };
 
@@ -120,24 +125,45 @@ export const summaryOf = (metadata) => {
 
 export const cellHex = (v) => (v === null || v === undefined ? null : BigInt.asUintN(64, BigInt(v)).toString(16).padStart(15, '0'));
 
+// The values of one column in one row group. It calls the column reader of hyparquet and not parquetReadObjects, which
+// starts a promise for each column and can drop one. When a dropped promise fails, nobody can catch it and the process
+// ends. Here nothing is asynchronous, so every throw goes to the caller. It is only for columns that checkPages passed.
+// The element that the decoder gets has no logical type but an integer. So it gives the bytes of every other kind as they
+// are, and no parser makes text, objects or dates of them, which could take far more memory than the file.
+const readValues = (bytes, chunk, leaf, rows) => {
+  const { name, type, type_length, repetition_type } = leaf;
+  const element = {
+    name, type, type_length, repetition_type,
+    converted_type: /^UINT_/.test(leaf.converted_type ?? '') ? leaf.converted_type : undefined,
+    logical_type: leaf.logical_type?.type === 'INTEGER' ? leaf.logical_type : undefined,
+  };
+  const { data } = readColumn({ view: viewOf(bytes.slice(...rangeOf(chunk))), offset: 0 }, { groupStart: 0, selectStart: 0, selectEnd: rows }, {
+    ...chunk,
+    pathInSchema: [name],
+    element,
+    schemaPath: [{ element: {}, children: [] }, { element, children: [] }],
+    compressors,
+    utf8: false,
+    // The only one that is left, for the old INT96 times.
+    parsers: { timestampFromNanoseconds: (ns) => ns },
+  });
+  const values = data.flatMap((page) => Array.from(page, (v) => v ?? null));
+  if (values.length !== rows) throw new Error(`column ${leaf.name} gives ${values.length} values, its row group has ${rows} rows`);
+  return values;
+};
+
 // The rows as { column: values }. raw keeps int64 exact. rows is the form buildItem of the spec takes, as its
 // scripts/parquet.mjs makes it, with cells as hex and no geometry.
-export const readRows = async (bytes, metadata) => {
-  if (Number(metadata.num_rows) > MAX_ROWS) throw new TooLarge(`it has more than ${MAX_ROWS} rows`);
-  const unpacked = metadata.row_groups.flatMap((g) => g.columns)
-    .reduce((sum, c) => sum + Number(c.meta_data?.total_uncompressed_size ?? 0), 0);
-  if (unpacked > MAX_UNPACKED) throw new TooLarge(`its columns unpack to more than ${MAX_UNPACKED} bytes`);
-  const file = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-  const names = metadata.schema.slice(1).map((s) => s.name);
-  // The parser keeps a geometry as its WKB bytes.
-  const records = await parquetReadObjects({ file, metadata, compressors, parsers: { ...parsers, geometryFromBytes: (b) => b } });
-  if (records.length !== Number(metadata.num_rows)) throw new Error(`it gives ${records.length} rows, its footer says ${metadata.num_rows}`);
-  const raw = Object.fromEntries(names.map((name) => [name, records.map((r) => r[name] ?? null)]));
-  const rows = {};
-  for (const name of names) {
-    if (name === 'geometry') continue;
-    rows[name] = raw[name].map(name === 'h3_cell_id' ? cellHex : widen);
-  }
+export const readRows = async (bytes, metadata, limits = LIMITS, tick = () => {}) => {
+  checkPages(bytes, metadata, limits, tick);
+  const leaves = metadata.schema.slice(1);
+  // fromEntries, since a column can have the name __proto__.
+  const raw = Object.fromEntries(leaves.map((leaf, i) => {
+    tick();
+    return [leaf.name, metadata.row_groups.flatMap((group) => readValues(bytes, group.columns[i].meta_data, leaf, Number(group.num_rows)))];
+  }));
+  const rows = Object.fromEntries(Object.entries(raw).filter(([name]) => name !== 'geometry')
+    .map(([name, values]) => [name, values.map(name === 'h3_cell_id' ? cellHex : widen)]));
   return { raw, rows };
 };
 

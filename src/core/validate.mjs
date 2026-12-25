@@ -1,8 +1,8 @@
 // The entry point of the checks. It imports nothing of Node, so the same code can run in a browser.
 import pkg from '../../package.json' with { type: 'json' };
-import { Budget, HttpStore, LIMITS, Stopped, Unread, isPublicHttps } from './http.mjs';
+import { Budget, HttpStore, LIMITS, NoListing, NotAFile, Stopped, TooLarge, Unread, isPublicHttps } from './http.mjs';
 import { listThings } from './listing.mjs';
-import { Report, severitiesOf } from './report.mjs';
+import { Report, severitiesOf, show } from './report.mjs';
 import { MODES } from './rules.mjs';
 import { attempt, checkMarkdown, checkThing, readDocument } from './thing.mjs';
 
@@ -18,7 +18,14 @@ const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const THING_URL = new RegExp(`/thing=(${UUID})/collection\\.json$`);
 const THING_FOLDER = new RegExp(`^thing=(${UUID})$`);
 
-const checkOptions = ({ mode = 'header', list = true, maxFiles, allowHosts = [], limits = {}, severity }) => {
+const checkOptions = ({ mode = 'header', list = true, maxFiles, allowHosts = [], limits = {}, severity, signal, fetcher, ...others }) => {
+  // A typing error in an option must not turn a check off without a word.
+  const unknown = Object.keys(others);
+  if (unknown.length > 0) throw new EntryError(`${unknown.map((name) => show(name)).join(', ')} is not an option`);
+  if (typeof list !== 'boolean') throw new EntryError('list is true or false');
+  if (!Array.isArray(allowHosts)) throw new EntryError('allowHosts is a list of host names');
+  if (signal !== undefined && !(signal instanceof AbortSignal)) throw new EntryError('signal is an AbortSignal');
+  if (fetcher !== undefined && typeof fetcher !== 'function') throw new EntryError('fetcher is a function with the shape of fetch');
   if (!MODES.includes(mode)) throw new EntryError(`mode is one of ${MODES.join(', ')}`);
   if (maxFiles !== undefined && !(Number.isInteger(maxFiles) && maxFiles > 0)) throw new EntryError('max files is a whole number above 0');
   for (const [name, value] of Object.entries(limits)) {
@@ -33,13 +40,14 @@ const checkOptions = ({ mode = 'header', list = true, maxFiles, allowHosts = [],
   } catch (e) {
     throw new EntryError(e.message);
   }
-  return { mode, list, maxFiles, allowHosts, severities, limits: all, concurrency: all.concurrency };
+  return { mode, list, maxFiles, allowHosts, severities, signal, limits: all, concurrency: all.concurrency };
 };
 
 const checkRoot = async (run, store) => {
   const { report } = run;
   const root = await readDocument(run, store, 'catalog.json', 'catalog');
-  const local = store.local ? await store.things() : [];
+  const local = store.local ? await attempt(run, store.label(''), undefined, () => store.things()) ?? [] : [];
+  for (const path of store.links ?? []) report.add('CRL-011', store.label(path), 'it is a symbolic link');
   if (root === null) {
     if (local.length === 0) return false;
     report.add('LNK-001', store.label('catalog.json'), 'the store has Things and no root Catalog');
@@ -61,15 +69,16 @@ const checkRoot = async (run, store) => {
         run.origins.add(new URL(href).origin);
         things.push([store.child('', href.slice(0, -'collection.json'.length)), far[1]]);
       } else if (!near && /^http:/i.test(link.href)) {
-        report.add('CRL-006', store.label('catalog.json'), `child link ${link.href}`);
+        report.add('CRL-006', store.label('catalog.json'), `child link ${show(link.href, 300)}`);
       } else if (!near) {
-        report.add('CRL-007', store.label('catalog.json'), `child link ${link.href}`);
+        report.add('CRL-007', store.label('catalog.json'), `child link ${show(link.href, 300)}`);
       }
     }
   }
   let newest;
   const visit = async (child, id) => {
-    const collection = await checkThing(run, child, id);
+    // The last guard. A Thing that stops the checks must not hide the Things after it.
+    const collection = await attempt(run, child.label('collection.json'), undefined, () => checkThing(run, child, id));
     const time = typeof collection?.updated === 'string' ? run.spec.canonical.microsOf(collection.updated) : NaN;
     if (time > (newest?.time ?? 0)) newest = { time, id, updated: collection.updated };
   };
@@ -80,14 +89,15 @@ const checkRoot = async (run, store) => {
   if (!store.local && run.places.length > 0 && store.child(run.places[0].folder.split('/').at(-2)).base.startsWith(store.base)) {
     const [place] = run.places;
     const listsRoot = `${place.bucketUrl}/${place.folder}`.startsWith(decodeURI(store.base));
-    if (listsRoot) present = await attempt(run, store.label(''), 'CRL-001', () => listThings(store, place)) ?? [];
+    if (listsRoot) present = await attempt(run, store.label(''), undefined, () => listThings(store, place)) ?? [];
   }
   for (const folder of present.filter((name) => !linked.has(name)).sort()) {
     const id = THING_FOLDER.exec(folder)?.[1];
     const child = store.child(`${folder}/`);
     const label = store.label(`${folder}/`);
-    const has = await attempt(run, label, 'CRL-001', async () => (await child.tail('collection.json', 16)) !== null);
+    const has = await attempt(run, label, undefined, async () => (await child.tail('collection.json', 16)) !== null);
     if (!id) report.add('NAM-003', label, 'the folder is not thing= and a UUID in lower case');
+    else if (has === undefined) continue;
     else if (!has) report.add('NAM-003', label, 'the Thing has no Collection yet, so no Catalog links it');
     else {
       if (root) report.add('LNK-004', label, 'the root Catalog has no child link to it');
@@ -106,17 +116,19 @@ const checkStore = async (store, spec, given, { target, entry, folder, origins, 
   const started = Date.now();
   const run = { report, spec, options: given, origins, places: [], names: new RegExp(`^${spec.canonical.FILE_NAME}\\.(?:parquet|json)$`) };
   try {
-    const found = entry === 'collection.json' ? false : await checkRoot(run, store);
+    const isThing = entry === 'collection.json' || (entry === undefined && THING_FOLDER.test(folder));
+    const found = isThing ? false : await checkRoot(run, store);
     if (!found) {
       if (entry === 'catalog.json') throw new EntryError(`${target} has no catalog.json`);
       if (await store.tail('collection.json', 16) === null) throw new EntryError(`${target} has no ${entry ?? 'catalog.json or collection.json'}`);
       await checkThing(run, store, THING_FOLDER.exec(folder)?.[1]);
     }
   } catch (e) {
-    if (e instanceof Unread) throw new EntryError(`${target} could not be read, ${e.message}`);
+    if ([Unread, NotAFile, TooLarge, NoListing].some((kind) => e instanceof kind)) throw new EntryError(`${target} could not be read, ${e.message}`);
     if (!(e instanceof Stopped)) throw e;
     report.add('CRL-002', target, e.message);
   }
+  if (report.counts.things === 0) report.add('CRL-009', target, 'no Thing was found');
   return report.finish({
     tool: TOOL,
     spec: spec.pin,
@@ -142,7 +154,7 @@ export const validateUrl = async (target, spec, options = {}) => {
   const url = new URL(target);
   if (url.search || url.hash) throw new EntryError('the URL has a query or a fragment');
   const [base, entry] = split(url.href);
-  const budget = new Budget(given.limits);
+  const budget = new Budget(given.limits, given.signal);
   const origins = new Set([url.origin, ...given.allowHosts.map((host) => `https://${host}`)]);
   const store = new HttpStore(base, { budget, origins, ...(options.fetcher ? { fetcher: options.fetcher } : {}) });
   return checkStore(store, spec, given, { target, entry, origins, budget, folder: decodeURIComponent(base.split('/').at(-2)) });
@@ -152,7 +164,7 @@ export const validateUrl = async (target, spec, options = {}) => {
 export const validateFolder = async (target, spec, open, options = {}) => {
   const given = checkOptions(options);
   const [base, entry] = split(target);
-  const budget = new Budget(given.limits);
+  const budget = new Budget(given.limits, given.signal);
   const store = open(base, budget);
   return checkStore(store, spec, given, { target, entry, origins: new Set(), budget, folder: base.split('/').at(-2) });
 };

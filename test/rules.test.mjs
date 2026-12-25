@@ -69,7 +69,7 @@ const cases = [
   ['the extent starts too late', (s) => s.json(collection, (d) => { d.extent.temporal.interval[0][0] = '2026-12-23T03:10:00Z'; }), { json: ['COL-004'] }],
   ['the extent box is elsewhere', (s) => s.json(collection, (d) => { d.extent.spatial.bbox[0] = [10, 10, 11, 11]; }), { json: ['COL-005'] }],
   ['the glob names another Thing', (s) => s.json(collection, (d) => { d['partition:glob'] = d['partition:glob'].replace('thing=c8', 'thing=c7'); }), { json: ['COL-007', 'FIL-003'] }],
-  ['the template link is old', (s) => s.json(collection, (d) => { d.links.find((l) => l.title === 'Board template')['file:checksum'] = `1220${'0'.repeat(64)}`; }), { header: ['COL-008'] }],
+  ['the template link is old', (s) => s.json(collection, (d) => { d.links.find((l) => l.title === 'Board template')['file:checksum'] = `1220${'0'.repeat(64)}`; }), { header: ['COL-008', 'PQT-015'] }],
   ['the thumbnail is missing', (s) => s.remove(`${EPAPER}/thumbnail.png`), { json: ['FIL-001'] }],
   ['a README.md is missing', (s) => s.remove(`${MONTH}/README.md`), { json: ['FIL-002'] }],
   ['an AGENTS.md lacks a section', (s) => s.write(`${EPAPER}/AGENTS.md`, s.read(`${EPAPER}/AGENTS.md`).toString().replace('## Quality', '## Other')), { json: ['FIL-003'] }],
@@ -212,8 +212,8 @@ test('a limit gives an incomplete result and exit code 2', async () => {
 });
 
 after(() => {
-  // The rules left over need a web store. test/http.test.mjs has them.
-  const http = ['CRL-001', 'CRL-004', 'CRL-005', 'LNK-005'];
+  // The rules left over need a web store or a hostile one. test/http.test.mjs and test/guards.test.mjs have them.
+  const http = ['CRL-001', 'CRL-004', 'CRL-005', 'CRL-008', 'CRL-009', 'CRL-010', 'CRL-011', 'LNK-005'];
   const missing = [...RULES.keys()].map((id) => id.replace(/^OST-/, '')).filter((id) => !seen.has(id) && !http.includes(id));
   assert.deepEqual(missing, [], 'rules with no test case');
 });

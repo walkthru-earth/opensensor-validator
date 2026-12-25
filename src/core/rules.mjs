@@ -19,8 +19,12 @@ const table = [
   ['CRL-005', 'warning', 'header', 'The host ignores HTTP range requests, so each footer costs a whole file', TOOL],
   ['CRL-006', 'error', 'json', 'A child link of the root is http, and the tool reads only https', TOOL],
   ['CRL-007', 'info', 'json', 'The root links a dataset that is not an OpenSensor Thing, which is not checked', `${P}, Catalog host documents`],
+  ['CRL-008', 'warning', 'json', 'A document or a file is beyond a limit of the tool, so it was not checked in full', TOOL],
+  ['CRL-009', 'error', 'json', 'There is no Thing, or a Thing has no data file that the tool can find, so there was nothing to check', TOOL],
+  ['CRL-010', 'error', 'json', 'A check stopped on a value it did not expect, so the document was not checked in full', TOOL],
+  ['CRL-011', 'error', 'json', 'A local folder holds a symbolic link or a special file, which the tool does not read', TOOL],
 
-  ['DOC-001', 'error', 'json', 'A document is not JSON, is too large or is not the expected STAC type', `${P}, Catalog layout`],
+  ['DOC-001', 'error', 'json', 'A document is not JSON or is not the expected STAC type', `${P}, Catalog layout`],
   ['DOC-002', 'error', 'json', 'A document breaks the STAC 1.1.0 schema or the schema of an extension it names', 'STAC 1.1.0, schemas pinned in spec.json'],
   ['DOC-003', 'warning', 'json', 'A document names an extension that spec.json does not pin, so it is not checked', TOOL],
 
@@ -81,6 +85,7 @@ const table = [
   ['PQT-012', 'warning', 'header', 'A column has no statistics, so a header check of it is not possible', `${PIPELINE}, column chunk statistics`],
   ['PQT-013', 'warning', 'header', 'The footer has a key that is not opensensor or geo', 'firmware docs/shared/table-and-observation-model.md, no other key is written'],
   ['PQT-014', 'error', 'header', 'The file is a benchmark copy, which is never published', `${P}, Parquet footer`],
+  ['PQT-015', 'info', 'header', 'The file names another board template than the Collection, so its set of columns is not compared with the Collection', `${P}, Writers`],
 
   ['ROW-001', 'error', 'header', 'A row is outside the 15 minute window of the file name', `${P}, Catalog layout, and firmware decision 0007`],
   ['ROW-002', 'error', 'header', 'A row has no time, boot id or sequence, or only a part of its location, or the file has no rows', `${P}, Shared columns and Location`],
@@ -102,5 +107,5 @@ export const RULES = new Map(table.map(([name, severity, mode, title, source, li
   const id = `${PREFIX}-${name}`;
   return [id, { id, severity, mode, title, source, listing }];
 }));
-// These two say that the tool does not know, which is not a fault of the store.
-export const INCOMPLETE = new Set([`${PREFIX}-CRL-001`, `${PREFIX}-CRL-002`]);
+// These say that the tool does not know, which is not a fault of the store. Their severity cannot change.
+export const INCOMPLETE = new Set(['001', '002', '008', '009', '010', '011'].map((n) => `${PREFIX}-CRL-${n}`));

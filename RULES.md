@@ -12,7 +12,8 @@ PROFILE.md is the profile of [stac-opensensor](https://github.com/walkthru-earth
 The severity is the default. A caller can change it for a run, and the report then says so.
 
 An error is a MUST of its source that does not hold. A warning needs a person to look. An info is a fact to know.
-`CRL-001` and `CRL-002` say that the tool could not see everything. On their own they give the result `incomplete`.
+`OST-CRL-001`, `OST-CRL-002`, `OST-CRL-008`, `OST-CRL-009`, `OST-CRL-010` and `OST-CRL-011`
+say that the tool could not see everything. On their own they give the result `incomplete`, and their severity cannot change.
 
 ## The run itself
 
@@ -25,12 +26,16 @@ An error is a MUST of its source that does not hold. A warning needs a person to
 | OST-CRL-005 | warning | header | The host ignores HTTP range requests, so each footer costs a whole file | this tool |
 | OST-CRL-006 | error | json | A child link of the root is http, and the tool reads only https | this tool |
 | OST-CRL-007 | info | json | The root links a dataset that is not an OpenSensor Thing, which is not checked | PROFILE.md, Catalog host documents |
+| OST-CRL-008 | warning | json | A document or a file is beyond a limit of the tool, so it was not checked in full | this tool |
+| OST-CRL-009 | error | json | There is no Thing, or a Thing has no data file that the tool can find, so there was nothing to check | this tool |
+| OST-CRL-010 | error | json | A check stopped on a value it did not expect, so the document was not checked in full | this tool |
+| OST-CRL-011 | error | json | A local folder holds a symbolic link or a special file, which the tool does not read | this tool |
 
 ## Any STAC document
 
 | Rule | Severity | Mode | What it says | Source |
 | --- | --- | --- | --- | --- |
-| OST-DOC-001 | error | json | A document is not JSON, is too large or is not the expected STAC type | PROFILE.md, Catalog layout |
+| OST-DOC-001 | error | json | A document is not JSON or is not the expected STAC type | PROFILE.md, Catalog layout |
 | OST-DOC-002 | error | json | A document breaks the STAC 1.1.0 schema or the schema of an extension it names | STAC 1.1.0, schemas pinned in spec.json |
 | OST-DOC-003 | warning | json | A document names an extension that spec.json does not pin, so it is not checked | this tool |
 
@@ -123,6 +128,7 @@ An error is a MUST of its source that does not hold. A warning needs a person to
 | OST-PQT-012 | warning | header | A column has no statistics, so a header check of it is not possible | firmware docs/shared/telemetry-pipeline.md, column chunk statistics |
 | OST-PQT-013 | warning | header | The footer has a key that is not opensensor or geo | firmware docs/shared/table-and-observation-model.md, no other key is written |
 | OST-PQT-014 | error | header | The file is a benchmark copy, which is never published | PROFILE.md, Parquet footer |
+| OST-PQT-015 | info | header | The file names another board template than the Collection, so its set of columns is not compared with the Collection | PROFILE.md, Writers |
 
 ## Rows
 

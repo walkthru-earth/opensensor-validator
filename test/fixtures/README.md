@@ -9,3 +9,10 @@ host tool. Three things were changed so that the store has no error.
 - `thumbnail.png` is the example picture of stac-opensensor, since the store had none.
 
 `data_1830` of the CoreS3 has two row groups. `data_0300` and `data_0300_02` share a window after a restart.
+
+`duckdb-padded.parquet` is not of a board. DuckDB 2.0.1 wrote it on 2026-12-25, to test a last run of packed indexes that
+is filled up with values nobody needs. This is the command.
+
+```sql
+copy (select (range % 9)::int x from range(90)) to 'duckdb-padded.parquet' (format parquet, compression lz4_raw)
+```
