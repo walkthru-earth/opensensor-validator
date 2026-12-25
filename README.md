@@ -32,6 +32,20 @@ The target is a store, one Thing folder, or its `catalog.json` or `collection.js
 
 [RULES.md](RULES.md) has every rule, its mode and its source. `--help` has every option.
 
+### What header mode cannot see
+
+Header mode never reads a data page and never builds the File Item again. A store with one of these still passes.
+
+- A changed byte in a data page, or rows that are not those the footer describes.
+- A wrong `file:checksum`.
+- `table:columns` that is removed, empty or lacks a column, and a wrong mean between the smallest and the largest value.
+- An extra asset, link or property in a File Item that the profile and the schemas allow.
+- Rows out of order, a repeated sequence number, a row out of its window that the footer statistics hide, or a value that
+  is set while its sensor is not valid.
+
+Use deep mode when you need to know these. A file with another board template than the Collection gives the info
+`OST-PQT-015`. Its columns are compared with the column registry only, in both modes.
+
 Board files are small, about 7 to 14 kB, and more than half of that is the footer. So header mode saves only about a
 third of the bytes on such a store. It saves much more on larger files. Use deep mode for a daily check, and header mode with `--max-files` for a quick look, such as in a
 pull request.
@@ -42,9 +56,21 @@ pull request.
 | --- | --- | --- |
 | 0 | `pass` | No rule with severity error found a fault |
 | 1 | `fail` | At least one rule with severity error found a fault |
-| 2 | `incomplete`, or a message | A wrong option, a target that cannot be read, a failed read or a limit, and no fault found |
+| 2 | `incomplete`, or a message | No fault was found, but the tool could not see everything. Or the call itself was wrong |
 
-A fault wins over a failed read, so a run with both gives 1. `complete` in the report still says that something is missing.
+These give `incomplete`. None of them can be lowered with `--severity`.
+
+- `OST-CRL-001`, a read failed. HTTP 403 and 429 count as failed reads. Amazon S3 also answers 403 for a missing object
+  when a reader may not list the bucket, so a missing file on such a store gives `incomplete` and not `fail`.
+- `OST-CRL-002` and `OST-CRL-008`, a limit of the tool was met. That says nothing bad about the store.
+- `OST-CRL-009`, there was nothing to check, no Thing or a Thing with no data file.
+- `OST-CRL-010`, a check stopped on a value it did not expect.
+- `OST-CRL-011`, a local folder holds a symbolic link or a special file.
+
+A fault wins, so a run with a fault and a failed read gives 1. `complete` in the report still says that something is missing.
+
+`--max-files` checks only the newest files of each Thing. The report then has `partial: true`, the finding `OST-CRL-003`
+and, as text, `PASS of a part`. Look at `partial` before you call a store good.
 
 `--json` prints the report and `--output <file>` writes it. Its schema is
 [schema/report.schema.json](schema/report.schema.json).
@@ -66,17 +92,27 @@ node bin/cli.mjs --severity OST-FIL-001=warning path/to/store
 - On the web it follows the links, from the root to the Collection, the year Catalog, the month Catalog and the File Item.
 - The Collection names its S3 store in `partition:glob` and `storage:schemes`. When that is the place it was read from,
   the tool also asks for an anonymous listing. Only a listing shows a file that no Catalog links. `--no-list` turns it off.
-- Without a listing the report has `OST-CRL-004`. `OST-LNK-005` then warns when the month Catalogs look stale.
+- A store may refuse a listing, and then the report has `OST-CRL-004`. A listing that fails or is cut is a failed read.
+ - `OST-LNK-005` then warns when the month Catalogs look stale.
 
 ## Safety
 
 - It reads https only, with no cookies and no credentials.
 - It reads the host of the target, and a host that a child link of the root Catalog names. No other link leads to a new
   host. A redirect to another host is refused unless `--allow-host` names it.
-- A literal IP address, `localhost` and names under `.local` or `.internal` are refused. The tool does not look at the
-  address that a public name resolves to, so do not run it on hostile links inside a network that trusts it.
-- Each read and the run have limits on size, time and redirects.
+- Every literal IP address, `localhost`, a name of one part, and names under `.local`, `.lan`, `.internal`, `.home.arpa`
+  and the like are refused. **The tool does not look at the address that a public name resolves to.** A public name can
+  still lead to a private address, so do not run it on hostile links inside a network that trusts it.
+- In a local folder a symbolic link is never followed and only regular files are opened. The folder you name can be a link.
+- Each read and the run have limits on size, time and redirects. The sizes inside a Parquet file are compared with its
+  bytes and with a limit before anything is allocated.
+- A document that is not JSON is reported with a position and never with its text.
 - Text of a store is cleaned of control characters before it is printed.
+
+## What the tool does not read
+
+The boards write LZ4_RAW pages with PLAIN values. Deep mode reads LZ4_RAW and uncompressed pages, with PLAIN or
+dictionary values. Another codec, encoding or a nested column gives `OST-CRL-008` and so `incomplete`, not a fault.
 
 ## What a pass proves
 
@@ -106,7 +142,21 @@ const report = await validate('https://example.org/store/thing=<uuid>/collection
 const faults = report.findings.filter((f) => f.severity === 'error');
 ```
 
-`validate` throws `EntryError` when the target cannot be read at all. `src/core/` imports nothing of Node, so a web page
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `mode` | `'header'` | `'json'`, `'header'` or `'deep'` |
+| `list` | `true` | Ask a web store for a listing |
+| `maxFiles` | all | Only the newest files of each Thing, and then `partial` is true |
+| `severity` | `{}` | Another severity by rule id |
+| `allowHosts` | `[]` | Hosts that a redirect may lead to |
+| `limits` | `LIMITS` | Any of the limits that `LIMITS` names |
+| `signal` | none | An `AbortSignal`. When it fires, `validate` rejects with its reason |
+| `fetcher` | `fetch` | A function that is called as `fetcher(url, { redirect, credentials, signal, headers })` and gives a `Response` |
+
+Use `fetcher` for a proxy, a cache or a test. It gets only addresses that passed the rules on hosts. It must not follow a
+redirect itself, since the tool would then not see the new host.
+
+`validate` throws `EntryError` when the target cannot be read at all. An option with an unknown name throws it too. `src/core/` imports nothing of Node, so a web page
 can use it later. The page must give it the vendored spec files, since those read their JSON with `node:fs`. That page
 is not built and the code has not run in a browser.
 
