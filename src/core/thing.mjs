@@ -62,20 +62,26 @@ const parseError = (e) => {
 // A month Catalog links at most a few thousand files. The checks of a list can take a time that grows with the square of
 // its length, and the limit on the time of a run cannot stop them.
 const MAX_LIST = 10_000;
+// The values of a document that is checked for every fault of a schema and not only for the first one.
+const MANY_VALUES = 40_000;
 const checkLists = (doc) => {
   // No recursion, since a document can nest deeper than the stack.
   const left = [doc];
+  let values = 0;
   while (left.length > 0) {
     const value = left.pop();
+    values += 1;
     if (Array.isArray(value) && value.length > MAX_LIST) throw new TooLarge(`it has a list of more than ${MAX_LIST} entries`);
     if (value !== null && typeof value === 'object') for (const inner of Object.values(value)) left.push(inner);
   }
+  return values;
 };
 
 // Reads one STAC document and runs the checks that need only itself. null means missing, undefined means not usable.
 export const readDocument = async (run, store, path, kind) => {
   const label = store.label(path);
   const { report, spec } = run;
+  let large = false;
   const doc = await attempt(run, label, undefined, async () => {
     const bytes = await store.get(path);
     if (bytes === null) return null;
@@ -90,7 +96,7 @@ export const readDocument = async (run, store, path, kind) => {
       report.add('DOC-001', label, `its type is not ${TYPES[kind]}`, { expected: TYPES[kind], actual: parsed?.type ?? null });
       return undefined;
     }
-    checkLists(parsed);
+    large = checkLists(parsed) > MANY_VALUES;
     // The checks compare the columns with each other and search the README for each one. Any entry counts, with a name or
     // not, and a text has a length too.
     const columns = [parsed.item_assets?.data, parsed.assets?.data].map((data) => data?.['table:columns']);
@@ -99,7 +105,7 @@ export const readDocument = async (run, store, path, kind) => {
   });
   if (!doc) return doc;
   await attempt(run, label, undefined, () => {
-    const { errors, unknown } = spec.stac(doc);
+    const { errors, unknown } = spec.stac(doc, large);
     if (errors.length > 0) report.add('DOC-002', label, errors.join(', '));
     if (unknown.length > 0) report.add('DOC-003', label, unknown.join(', '));
     const profile = spec.profile(path, doc);
@@ -185,7 +191,9 @@ const sortFiles = ({ report, names }, store, files) => {
 const walkCatalogs = async (run, store, collection, listed) => {
   const { report, thing } = run;
   const linked = new Set();
-  const withItems = (depth) => new Set([...(listed?.items ?? [])].map((stem) => stem.split('/').slice(0, depth).join('/')));
+  // Sorted into folders once, since a listing can have very many folders with very many files.
+  const byMonth = Map.groupBy(listed?.items ?? [], (stem) => stem.split('/', 2).join('/'));
+  const byYear = Map.groupBy(byMonth.keys(), (folder) => folder.split('/', 1)[0]);
   // isLinked is undefined when the parent could not be read, and then nothing is said about its link.
   const open = async (folder, isLinked, id) => {
     const path = `${folder}/catalog.json`;
@@ -205,11 +213,10 @@ const walkCatalogs = async (run, store, collection, listed) => {
   const inside = (doc, rel, pattern) => new Set(links(doc, rel).filter((href) => pattern.test(href)).map((href) => href.slice(2)));
 
   const years = new Set([...inside(collection, 'child', /^\.\/year=\d{4}\/catalog\.json$/)].map((path) => path.split('/')[0]));
-  for (const year of [...new Set([...years, ...withItems(1)])].sort()) {
+  for (const year of [...new Set([...years, ...byYear.keys()])].sort()) {
     const yearDoc = await open(year, collection ? years.has(year) : undefined, `${thing}-${year.slice(5)}`);
     const months = new Set([...inside(yearDoc, 'child', /^\.\/month=\d{2}\/catalog\.json$/)].map((path) => `${year}/${path.split('/')[0]}`));
-    const present = [...withItems(2)].filter((folder) => folder.startsWith(`${year}/`));
-    for (const month of [...new Set([...months, ...present])].sort()) {
+    for (const month of [...new Set([...months, ...(byYear.get(year) ?? [])])].sort()) {
       const monthDoc = await open(month, yearDoc ? months.has(month) : undefined, `${thing}-${year.slice(5)}-${month.slice(-2)}`);
       if (!monthDoc) continue;
       const mine = new Set();
@@ -221,7 +228,7 @@ const walkCatalogs = async (run, store, collection, listed) => {
         linked.add(stem);
         if (listed && !listed.items.has(stem)) report.add('LNK-001', store.label(`${stem}.json`), `${month}/catalog.json links it and it is not in the store`);
       }
-      const unlinked = [...(listed?.items ?? [])].filter((stem) => stem.startsWith(`${month}/`) && !mine.has(stem));
+      const unlinked = (byMonth.get(month) ?? []).filter((stem) => !mine.has(stem));
       for (const stem of unlinked) report.add('LNK-002', store.label(`${stem}.json`), `${month}/catalog.json does not link it`);
     }
   }
@@ -293,7 +300,7 @@ const checkPair = async (run, store, stem, { listed, linked, hint }) => {
   if (!pair.facts) return pair;
   if (pair.item) await attempt(run, itemLabel, undefined, () => compareItem(run, itemLabel, pair.item, pair.facts));
   if (!deep) return pair;
-  const content = await attempt(run, dataLabel, 'PQT-001', () => readRows(read.bytes, read.metadata, store.budget.limits));
+  const content = await attempt(run, dataLabel, 'PQT-001', () => readRows(read.bytes, read.metadata, store.budget.limits, () => store.budget.check()));
   if (content) await attempt(run, dataLabel, undefined, () => checkRows(run, content, pair.facts));
   if (pair.item) await attempt(run, itemLabel, undefined, () => compareRows(run, read.bytes, content?.rows, pair.facts, pair.item, itemLabel));
   return pair;

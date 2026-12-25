@@ -2,6 +2,8 @@
 import { INCOMPLETE, PREFIX, RULES, SEVERITIES } from './rules.mjs';
 
 const MAX_TEXT = 600;
+// The findings of one rule that a report holds. The others are counted.
+const MAX_FINDINGS = 1000;
 // C0 and C1 controls, line separators and the marks that change the text direction.
 const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]+/g;
 export const clean = (value) => {
@@ -43,7 +45,8 @@ const plain = (value) => {
 export class Report {
   #findings = [];
 
-  #seen = new Set();
+  // The paths of each rule, also those of the findings that are left out, so that the count is right.
+  #seen = new Map();
 
   #severities;
 
@@ -53,12 +56,15 @@ export class Report {
   counts = { things: 0, catalogs: 0, items: 0, data_files: 0, rows: 0 };
 
   // One finding per rule and path. The first one stays, so deep mode does not repeat what header mode said.
+  // Above MAX_FINDINGS of one rule only the count grows. finish takes every number and the result from the counts.
   add(name, path, message, { expected, actual } = {}) {
     const rule = RULES.get(`${PREFIX}-${name}`);
     if (!rule) throw new Error(`no rule ${name}`);
-    const key = `${rule.id}\n${path}`;
-    if (this.#seen.has(key)) return;
-    this.#seen.add(key);
+    if (!this.#seen.has(rule.id)) this.#seen.set(rule.id, new Set());
+    const seen = this.#seen.get(rule.id);
+    if (seen.has(path)) return;
+    seen.add(path);
+    if (seen.size > MAX_FINDINGS) return;
     this.#findings.push({
       rule: rule.id,
       severity: this.#severities.get(rule.id) ?? rule.severity,
@@ -73,22 +79,23 @@ export class Report {
     const order = (f) => SEVERITIES.indexOf(f.severity);
     const text = (a, b) => (a < b ? -1 : Number(a > b));
     const findings = this.#findings.toSorted((a, b) => order(a) - order(b) || text(a.rule, b.rule) || text(a.path, b.path));
-    const count = (severity) => findings.filter((f) => f.severity === severity).length;
-    const byRule = {};
-    for (const { rule } of findings) byRule[rule] = (byRule[rule] ?? 0) + 1;
-    const complete = !findings.some((f) => INCOMPLETE.has(f.rule));
+    const rules = [...this.#seen].map(([id, paths]) => ({ id, severity: this.#severities.get(id) ?? RULES.get(id).severity, total: paths.size }))
+      .sort((a, b) => order(a) - order(b) || text(a.id, b.id));
+    const count = (severity) => rules.reduce((sum, rule) => sum + (rule.severity === severity ? rule.total : 0), 0);
+    const complete = !rules.some(({ id }) => INCOMPLETE.has(id));
     // An unread file is not a fault of the store, so on its own it gives incomplete and not fail.
-    const faults = findings.some((f) => f.severity === 'error' && !INCOMPLETE.has(f.rule));
+    const faults = rules.some(({ id, severity }) => severity === 'error' && !INCOMPLETE.has(id));
     return {
       ...facts,
       result: faults ? 'fail' : complete ? 'pass' : 'incomplete',
       complete,
-      partial: findings.some((f) => f.rule === `${PREFIX}-CRL-003`),
+      partial: this.#seen.has(`${PREFIX}-CRL-003`),
       // Every change of the caller, also of a rule with no finding, so a reader sees what the result rests on.
       severity_changes: Object.fromEntries([...this.#severities].sort(([a], [b]) => text(a, b))
         .map(([id, used]) => [id, { default: RULES.get(id).severity, used }])),
       counts: this.counts,
-      summary: { error: count('error'), warning: count('warning'), info: count('info'), by_rule: byRule },
+      summary: { error: count('error'), warning: count('warning'), info: count('info'), by_rule: Object.fromEntries(rules.map(({ id, total }) => [id, total])) },
+      findings_left_out: Object.fromEntries(rules.filter(({ total }) => total > MAX_FINDINGS).map(({ id, total }) => [id, total - MAX_FINDINGS])),
       findings,
     };
   }
@@ -111,6 +118,7 @@ export const textOf = (report, { all = false, examples = 3 } = {}) => {
       if (f.actual !== undefined) lines.push(`    actual ${f.actual}`);
     }
     if (!all && total > examples) lines.push(`  and ${total - examples} more, use --all`);
+    else if (all && total > mine.length) lines.push(`  and ${total - mine.length} more, which the report leaves out`);
   }
   if (lines.length > 0) lines.push('');
   const { counts, summary, transfer } = report;

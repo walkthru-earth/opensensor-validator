@@ -292,7 +292,7 @@ export const checkRows = ({ report, collection }, { raw, rows }, facts) => {
     if (at > 0) add('ROW-007', `row ${at + 1} is not later than the row before it`);
   }
 
-  // Without its logical type the reader gives the geometry as text. PQT-006 has said so.
+  // Without its logical type it is not a geometry. PQT-006 has said so.
   if (cells && raw.geometry && summary.byName.get('geometry').logical?.type === 'GEOMETRY') {
     const centres = new Map();
     const wrong = cells.findIndex((cell, i) => {
@@ -355,7 +355,8 @@ export const compareRows = async ({ report, spec, collection }, bytes, rows, fac
   for (const text of spec.canonical.differences(item, built.item)) {
     if (!facts.sameTemplate && text.startsWith('.assets.data.table:columns')) continue;
     const rule = RULE_OF.find(([pattern]) => pattern.test(text))?.[1] ?? 'ITM-011';
-    groups.set(rule, [...(groups.get(rule) ?? []), text]);
+    if (!groups.has(rule)) groups.set(rule, []);
+    groups.get(rule).push(text);
   }
   for (const [rule, texts] of groups) report.add(rule, itemPath, `File Item against the rows, ${texts.slice(0, 5).join(', ')}`);
 };

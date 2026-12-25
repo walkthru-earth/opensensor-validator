@@ -1,13 +1,12 @@
 // Reads the footer of a Parquet file, and its rows for deep mode.
 import { parquetMetadata } from 'hyparquet';
 import { readColumn } from 'hyparquet/src/column.js';
-import { DEFAULT_PARSERS } from 'hyparquet/src/convert.js';
+import { deserializeTCompactProtocol } from 'hyparquet/src/thrift.js';
 import { LIMITS, TooLarge, Unread } from './http.mjs';
-import { checkPages, checkShape, compressors, rangeOf, skimStruct } from './pages.mjs';
+import { MAGIC, checkPages, checkShape, checkStatistics, compressors, rangeOf, skimStruct } from './pages.mjs';
 
 // Times stay int64 microseconds, since a Date keeps only milliseconds.
 const parsers = { timestampFromMicroseconds: (us) => us };
-const MAGIC = 0x31524150; // PAR1, little endian
 
 const viewOf = (bytes) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 const lengthOf = (bytes) => {
@@ -44,6 +43,7 @@ export const readFooter = async (store, path, hint, whole = false) => {
   hint.bytes = Math.max(hint.seen ? hint.bytes : 0, need + 256);
   hint.seen = true;
   skimStruct(viewOf(part.bytes), part.bytes.length - need);
+  checkStatistics(deserializeTCompactProtocol({ view: viewOf(part.bytes), offset: part.bytes.length - need }));
   // geoparquet false keeps the type the schema has. Otherwise a geo key alone would make a column a GEOMETRY.
   const metadata = parquetMetadata(part.bytes, { parsers, geoparquet: false });
   checkShape(metadata);
@@ -128,15 +128,24 @@ export const cellHex = (v) => (v === null || v === undefined ? null : BigInt.asU
 // The values of one column in one row group. It calls the column reader of hyparquet and not parquetReadObjects, which
 // starts a promise for each column and can drop one. When a dropped promise fails, nobody can catch it and the process
 // ends. Here nothing is asynchronous, so every throw goes to the caller. It is only for columns that checkPages passed.
-const readValues = (bytes, chunk, root, leaf, rows) => {
+// The element that the decoder gets has no logical type but an integer. So it gives the bytes of every other kind as they
+// are, and no parser makes text, objects or dates of them, which could take far more memory than the file.
+const readValues = (bytes, chunk, leaf, rows) => {
+  const { name, type, type_length, repetition_type } = leaf;
+  const element = {
+    name, type, type_length, repetition_type,
+    converted_type: /^UINT_/.test(leaf.converted_type ?? '') ? leaf.converted_type : undefined,
+    logical_type: leaf.logical_type?.type === 'INTEGER' ? leaf.logical_type : undefined,
+  };
   const { data } = readColumn({ view: viewOf(bytes.slice(...rangeOf(chunk))), offset: 0 }, { groupStart: 0, selectStart: 0, selectEnd: rows }, {
     ...chunk,
-    pathInSchema: [leaf.name],
-    element: leaf,
-    schemaPath: [{ element: root, children: [] }, { element: leaf, children: [] }],
+    pathInSchema: [name],
+    element,
+    schemaPath: [{ element: {}, children: [] }, { element, children: [] }],
     compressors,
-    // The parser keeps a geometry as its WKB bytes.
-    parsers: { ...DEFAULT_PARSERS, ...parsers, geometryFromBytes: (b) => b },
+    utf8: false,
+    // The only one that is left, for the old INT96 times.
+    parsers: { timestampFromNanoseconds: (ns) => ns },
   });
   const values = data.flatMap((page) => Array.from(page, (v) => v ?? null));
   if (values.length !== rows) throw new Error(`column ${leaf.name} gives ${values.length} values, its row group has ${rows} rows`);
@@ -145,12 +154,14 @@ const readValues = (bytes, chunk, root, leaf, rows) => {
 
 // The rows as { column: values }. raw keeps int64 exact. rows is the form buildItem of the spec takes, as its
 // scripts/parquet.mjs makes it, with cells as hex and no geometry.
-export const readRows = async (bytes, metadata, limits = LIMITS) => {
-  checkPages(bytes, metadata, limits);
-  const [root, ...leaves] = metadata.schema;
+export const readRows = async (bytes, metadata, limits = LIMITS, tick = () => {}) => {
+  checkPages(bytes, metadata, limits, tick);
+  const leaves = metadata.schema.slice(1);
   // fromEntries, since a column can have the name __proto__.
-  const raw = Object.fromEntries(leaves.map((leaf, i) => [leaf.name, metadata.row_groups.flatMap((group) => (
-    readValues(bytes, group.columns[i].meta_data, root, leaf, Number(group.num_rows))))]));
+  const raw = Object.fromEntries(leaves.map((leaf, i) => {
+    tick();
+    return [leaf.name, metadata.row_groups.flatMap((group) => readValues(bytes, group.columns[i].meta_data, leaf, Number(group.num_rows)))];
+  }));
   const rows = Object.fromEntries(Object.entries(raw).filter(([name]) => name !== 'geometry')
     .map(([name, values]) => [name, values.map(name === 'h3_cell_id' ? cellHex : widen)]));
   return { raw, rows };

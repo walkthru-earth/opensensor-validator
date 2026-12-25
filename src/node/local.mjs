@@ -85,7 +85,7 @@ export class LocalStore {
       this.budget.check();
       for (const entry of await this.#entries(folder)) {
         const path = prefix + entry.name;
-        if (entry.name === '.DS_Store') continue;
+        if (entry.name === '.DS_Store' && entry.isFile()) continue;
         if (entry.isDirectory()) await walk(join(folder, entry.name), `${path}/`);
         else {
           if (!entry.isFile()) this.links.push(path);

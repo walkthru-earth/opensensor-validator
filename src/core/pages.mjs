@@ -3,6 +3,7 @@
 import { parquetHeader } from 'hyparquet/src/column.js';
 import { TooLarge } from './http.mjs';
 
+export const MAGIC = 0x31524150; // PAR1, little endian
 const MAX_DEPTH = 16;
 const MAX_PAGES = 20_000;
 export const MAX_COLUMNS = 1000;
@@ -87,8 +88,9 @@ export const unpackLz4 = (input, size) => {
 const UNPACK = { LZ4_RAW: unpackLz4 };
 export const compressors = UNPACK;
 
-// The runs of a level or index list may not hold more values than the page has.
-const checkRuns = (view, start, width, count) => {
+// The runs of a level or index list. They may not hold more values than the page has. see gets each value and how many
+// times it comes. A width is at most 24, so that a value fits in four bytes from any bit.
+const walkRuns = (view, start, width, count, see) => {
   let at = start;
   const byte = () => (at < view.byteLength ? view.getUint8(at++) : broken('a page ends too early'));
   for (let seen = 0; seen < count;) {
@@ -103,9 +105,39 @@ const checkRuns = (view, start, width, count) => {
     // A bit packed run counts groups of 8, so the last one can be padded.
     const values = head % 2 ? run * 8 : run;
     if (values === 0 || values > count - seen + (head % 2 ? 7 : 0)) broken('a run holds more values than its page');
-    at += head % 2 ? run * width : Math.ceil(width / 8);
-    if (at > view.byteLength) broken('a page ends too early');
+    const size = head % 2 ? run * width : Math.ceil(width / 8);
+    if (at + size > view.byteLength) broken('a page ends too early');
+    const valueAt = (bit) => {
+      let value = 0;
+      for (let i = 0; i < 4 && (bit >> 3) + i < size; i += 1) value |= view.getUint8(at + (bit >> 3) + i) << (8 * i);
+      return value >>> (bit & 7);
+    };
+    if (head % 2 === 0) see(valueAt(0), values);
+    else for (let i = 0; i < values && seen + i < count; i += 1) see(valueAt(i * width) & (2 ** width - 1), 1);
+    at += size;
     seen += values;
+  }
+};
+// How many values are there, from the levels of a flat column. 1 is a value and 0 is a null.
+const presentOf = (view, start, count) => {
+  let present = 0;
+  walkRuns(view, start, 1, count, (level, times) => {
+    if (level > 1) broken('a page has a level that is not 0 or 1');
+    present += level * times;
+  });
+  return present;
+};
+
+// The values at the start and the end of a column, in a footer before hyparquet decodes it. A DECIMAL takes it a time
+// that grows with the square of its length. raw is the Thrift struct of the footer, with its fields by number.
+const MAX_STATISTIC = 1024;
+export const checkStatistics = (raw) => {
+  const list = (value) => (Array.isArray(value) ? value : []);
+  for (const column of list(raw.field_4).flatMap((group) => list(group?.field_1))) {
+    const stats = column?.field_3?.field_12;
+    for (const value of [stats?.field_1, stats?.field_2, stats?.field_5, stats?.field_6]) {
+      if (value?.length > MAX_STATISTIC) throw new TooLarge(`it has a statistic of ${value.length} bytes, the limit is ${MAX_STATISTIC}`);
+    }
   }
 };
 
@@ -148,7 +180,9 @@ const checkLeaves = (metadata, limits) => {
 };
 
 // Every page of a file. It unpacks each one within the limit and throws when a page is not what its header says.
-export const checkPages = (bytes, metadata, limits) => {
+// tick throws when the time of the run is over, since nothing else can stop work that does not wait.
+export const checkPages = (bytes, metadata, limits, tick = () => {}) => {
+  if (viewOf(bytes).getUint32(0, true) !== MAGIC) broken('the file does not start with PAR1');
   if (Number(metadata.num_rows) > limits.rows) throw new TooLarge(`it has more than ${limits.rows} rows`);
   const leaves = checkLeaves(metadata, limits);
   let pages = 0;
@@ -168,7 +202,10 @@ export const checkPages = (bytes, metadata, limits) => {
       if (!(start >= 4 && end >= start && end <= bytes.length)) broken(`column ${leaf.name} is not inside the file`);
       let at = start;
       let values = 0;
+      // The number of values in the dictionary, once there is one.
+      let entries;
       while (at < end) {
+        tick();
         pages += 1;
         if (pages > MAX_PAGES) throw new TooLarge(`it has more than ${MAX_PAGES} pages`);
         const view = viewOf(bytes.subarray(at, end));
@@ -181,6 +218,7 @@ export const checkPages = (bytes, metadata, limits) => {
         const first = at === start;
         at += head + packedSize;
         spend(head + size + packedSize);
+        if (size > limits.pageBytes) throw new TooLarge(`it has a page of ${size} bytes, the limit is ${limits.pageBytes}`);
         if (!Object.hasOwn(HEADERS, page.type)) broken(`a page of column ${leaf.name} has an unknown type`);
         if (ALL_HEADERS.some((name) => (page[name] !== undefined) !== (name === HEADERS[page.type]))) broken(`a page of column ${leaf.name} does not have the one header of its type`);
         const facts = page[HEADERS[page.type]];
@@ -194,60 +232,47 @@ export const checkPages = (bytes, metadata, limits) => {
         const plain = (from, wanted) => (chunk.codec === 'UNCOMPRESSED' || v2?.is_compressed === false ? from : UNPACK[chunk.codec](from, wanted));
         const body = plain(packed.subarray(levels), size - levels);
         if (body.length !== size - levels) broken(`a page of column ${leaf.name} is not as long as it says`);
+        const inside = viewOf(body);
         const fits = (from, wanted) => {
-          const need = wanted * (leaf.type === 'FIXED_LEN_BYTE_ARRAY' ? leaf.type_length : WIDTHS[leaf.type] ?? 0);
-          if (body.length - from < need) broken(`a page of column ${leaf.name} does not have the bytes of its values`);
+          let to = from;
+          // Each value has its length in front of it.
+          if (leaf.type === 'BYTE_ARRAY') for (let left = wanted; left > 0 && to <= body.length; left -= 1) to += 4 + (to + 4 <= body.length ? inside.getUint32(to, true) : 0);
+          else to += wanted * (leaf.type === 'FIXED_LEN_BYTE_ARRAY' ? leaf.type_length : WIDTHS[leaf.type]);
+          if (to > body.length) broken(`a page of column ${leaf.name} does not have the bytes of its values`);
         };
         if (page.type === 'DICTIONARY_PAGE') {
           if (!first) broken(`column ${leaf.name} has a dictionary page that is not the first page`);
+          if (!['PLAIN', 'PLAIN_DICTIONARY'].includes(facts.encoding)) throw new TooLarge(`the tool does not read a dictionary in the encoding ${facts.encoding}`);
           fits(0, count);
+          entries = count;
           continue;
         }
         values += count;
-        const inside = viewOf(body);
         let offset = 0;
-        if (v2 && optional) checkRuns(viewOf(packed.subarray(0, levels)), 0, 1, count);
+        let wanted = count;
+        if (v2 && optional) wanted = presentOf(viewOf(packed.subarray(0, levels)), 0, count);
         else if (optional && count > 0) {
           if (body.length < 4 || inside.getUint32(0, true) > body.length - 4) broken(`a page of column ${leaf.name} has levels that do not fit`);
+          if (facts.definition_level_encoding !== 'RLE') throw new TooLarge(`the tool does not read levels in the encoding ${facts.definition_level_encoding}`);
           offset = 4 + inside.getUint32(0, true);
-          checkRuns(viewOf(body.subarray(0, offset)), 4, 1, count);
+          wanted = presentOf(viewOf(body.subarray(0, offset)), 4, count);
         }
-        const wanted = v2 ? count - v2.num_nulls : count - nullsOf(body, offset, optional, count);
+        if (v2 && v2.num_nulls !== count - wanted) broken(`a page of column ${leaf.name} says it has ${v2.num_nulls} nulls, its levels have ${count - wanted}`);
         if (['PLAIN_DICTIONARY', 'RLE_DICTIONARY'].includes(facts.encoding)) {
           // The decoder reads the indexes of a BOOLEAN in another place.
           if (leaf.type === 'BOOLEAN') throw new TooLarge('the tool does not read a dictionary of BOOLEAN');
           if (wanted === 0) continue;
           const width = offset < body.length ? body[offset] : broken('a page ends too early');
-          if (width > 32) broken('an index is wider than 32 bits');
-          if (width > 0 || v2) checkRuns(inside, offset + 1, width, wanted);
+          if (width > 24) throw new TooLarge(`the tool does not read indexes of ${width} bits`);
+          if (entries === undefined) broken(`a page of column ${leaf.name} has indexes and no dictionary`);
+          const within = (index) => { if (index >= entries) broken(`a page of column ${leaf.name} has an index past its dictionary`); };
+          // The decoder takes a width of 0 in version 1 as all zeros and reads no runs.
+          if (width === 0 && !v2) within(0);
+          else walkRuns(inside, offset + 1, width, wanted, within);
         } else if (facts.encoding === 'PLAIN') fits(offset, wanted);
         else throw new TooLarge(`the tool does not read the encoding ${facts.encoding}`);
       }
       if (values !== Number(group.num_rows)) broken(`column ${leaf.name} holds ${values} values in a row group of ${group.num_rows} rows`);
     });
   }
-};
-
-// The nulls of a page of version 1, from its levels, which checkRuns has walked before.
-const nullsOf = (body, end, optional, count) => {
-  if (!optional || count === 0) return 0;
-  let present = 0;
-  let seen = 0;
-  for (let at = 4; at < end && seen < count;) {
-    let head = 0;
-    for (let i = 0; ; i += 1) {
-      const b = body[at++];
-      head += (b & 0x7f) * 2 ** (7 * i);
-      if (b < 0x80) break;
-    }
-    const run = Math.floor(head / 2);
-    if (head % 2 === 0) {
-      if (body[at++] & 1) present += run;
-      seen += run;
-      continue;
-    }
-    for (let i = 0; i < run * 8 && seen < count; i += 1, seen += 1) present += body[at + (i >> 3)] >> (i & 7) & 1;
-    at += run;
-  }
-  return count - present;
 };

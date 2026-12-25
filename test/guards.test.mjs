@@ -8,11 +8,12 @@ import { fileURLToPath } from 'node:url';
 import { parquetMetadata } from 'hyparquet';
 import { ByteWriter } from 'hyparquet-writer';
 import { writeMetadata } from 'hyparquet-writer/src/metadata.js';
-import { LIMITS, TooLarge, isPublicHttps } from '../src/core/http.mjs';
+import { LIMITS, Stopped, TooLarge, isPublicHttps } from '../src/core/http.mjs';
 import { parsePage } from '../src/core/listing.mjs';
 import { checkPages, skimStruct, unpackLz4 } from '../src/core/pages.mjs';
 import { readRows } from '../src/core/parquet.mjs';
-import { EntryError, exitCodeOf, loadSpec, validate } from '../src/index.mjs';
+import { EntryError, exitCodeOf, loadSpec, textOf, validate } from '../src/index.mjs';
+import { Report } from '../src/core/report.mjs';
 import { CORES3, Copy, DAY, EPAPER, FILE, FIXTURE, MONTH } from './store.mjs';
 import { BASE, PREFIX, limits, newRules, server } from './web.mjs';
 
@@ -146,6 +147,11 @@ test('a listing that fails makes the run incomplete', async (t) => {
     ['cut inside an entry', answers(`${LIST}<IsTruncated>false</IsTruncated>${some}<Contents><Key>x</Key>`)],
     ['cut between two entries', answers(`${LIST}<IsTruncated>false</IsTruncated>${some}`)],
     ['an entry with no Key', answers(`${LIST}<IsTruncated>false</IsTruncated>${some}<Contents><Size>1</Size></Contents>${END}`)],
+    ['an entry with an attribute', answers(`${LIST}<IsTruncated>false</IsTruncated>${some}<Contents a="b"><Key>x</Key></Contents>${END}`)],
+    ['an entry with a prefix', answers(`${LIST}<IsTruncated>false</IsTruncated>${some}<s3:Contents><Key>x</Key></s3:Contents>${END}`)],
+    ['an end inside a comment', answers(`${LIST}<IsTruncated>false</IsTruncated>${some}<!-- ${END}`)],
+    ['a comment', answers(`${LIST}<IsTruncated>false</IsTruncated>${some}<!-- x -->${END}`)],
+    ['a name longer than S3 allows', answers(`${LIST}<IsTruncated>false</IsTruncated>${some}<Contents><Key>${'x'.repeat(1025)}</Key></Contents>${END}`)],
     ['a folder with no name', answers(`${LIST}<IsTruncated>false</IsTruncated>${some}<CommonPrefixes></CommonPrefixes>${END}`)],
     ['no Collection in it', answers(`${LIST}<IsTruncated>false</IsTruncated>${END}`)],
     ['the second page fails', { special: (url) => (url.searchParams.has('continuation-token') ? new Response('', { status: 403 }) : undefined) }],
@@ -173,6 +179,36 @@ test('a hostile listing takes no time', async (t) => {
   quick(1000, () => parsePage(`${LIST}<IsTruncated>false</IsTruncated>${'<Contents><Key></Key></Contents>'.repeat(60_000)}${END}`));
   quick(1000, () => parsePage(`${LIST}<IsTruncated>false</IsTruncated>${'<Contents><Key>&#</Key></Contents>'.repeat(50_000)}${END}`));
   incomplete(await web(new Copy(t), {}, answers('x'.repeat(2 * 1024 * 1024 + 1))), ['CRL-008', 'LNK-005']);
+});
+
+test('a listing with more names than the limit is not read on, and the run is incomplete', async (t) => {
+  incomplete(await web(new Copy(t), { limits: { ...limits, listNames: 10 } }), ['CRL-008', 'LNK-005']);
+});
+
+test('a rule with very many findings keeps a part of them and the count of all', async (t) => {
+  const store = new Copy(t);
+  const unknown = (name) => Array.from({ length: 1100 }, (_, i) => `<Contents><Key>${PREFIX}${EPAPER}/${name(i)}</Key></Contents>`).join('');
+  const all = store.files().filter((path) => path.startsWith(EPAPER)).map((path) => `<Contents><Key>${PREFIX}${path}</Key></Contents>`).join('');
+  for (const [name, rule, result] of [[(i) => `x${i}`, 'OST-NAM-003', 'pass'], [(i) => `year=2026/month=12/day=23/x${i}.json`, 'OST-NAM-001', 'fail']]) {
+    const special = (url) => (url.searchParams.get('prefix')?.includes(EPAPER) ? new Response(`${LIST}<IsTruncated>false</IsTruncated>${all}${unknown(name)}${END}`) : undefined);
+    const report = await web(store, {}, { special });
+    assert.equal(report.findings.filter((f) => f.rule === rule).length, 1000);
+    assert.equal(report.summary.by_rule[rule], 1100);
+    assert.deepEqual(report.findings_left_out, { [rule]: 100 });
+    assert.equal(report.result, result);
+    assert.match(textOf(report, { all: true }), /and 100 more, which the report leaves out/);
+  }
+});
+
+test('findings that are left out still decide the result', () => {
+  for (const [rule, result, complete] of [['ITM-003', 'fail', true], ['CRL-001', 'incomplete', false], ['NAM-003', 'pass', true]]) {
+    const report = new Report();
+    for (let i = 0; i < 2500; i += 1) for (let twice = 0; twice < 2; twice += 1) report.add(rule, `file ${i}`, 'x');
+    const { findings, summary, ...rest } = report.finish({});
+    assert.deepEqual([findings.length, rest.result, rest.complete, rest.findings_left_out], [1000, result, complete, { [`OST-${rule}`]: 1500 }]);
+    assert.equal(summary.by_rule[`OST-${rule}`], 2500);
+    assert.equal(summary.error + summary.info, 2500);
+  }
 });
 
 // Nothing to check
@@ -239,6 +275,15 @@ test('a link to a good copy is refused too, as a file, a folder, or a Thing', as
     assert.doesNotMatch(JSON.stringify(report), /SECRET/, path);
     assert.notEqual(report.result, 'pass', path);
   }
+});
+
+test('a link with the name of a file the tool leaves out is still reported', async (t) => {
+  const store = new Copy(t);
+  writeFileSync(store.at(`${EPAPER}/.DS_Store`), 'x');
+  assert.deepEqual(newRules(await validate(store.root)), []);
+  store.remove(`${EPAPER}/.DS_Store`);
+  symlinkSync(store.at(parquet), store.at(`${EPAPER}/.DS_Store`));
+  incomplete(await validate(store.root), ['CRL-011']);
 });
 
 test('a Thing folder that is a link and that no Catalog names is still reported', async (t) => {
@@ -451,6 +496,24 @@ test('a document with a very long list is not checked entry by entry', async (t)
   }
 });
 
+test('a document with very many faults takes no time', async (t) => {
+  const store = new Copy(t);
+  store.json(item, (d) => { for (let i = 0; i < 80_000; i += 1) d.assets[`p${i}`] = {}; });
+  const start = performance.now();
+  const report = await validate(store.root, { mode: 'json' });
+  assert.ok(performance.now() - start < 3000, `it took ${Math.round(performance.now() - start)} ms`);
+  assert.ok(newRules(report).includes('DOC-002'));
+});
+
+test('a File Item with very many properties takes no time', async (t) => {
+  const store = new Copy(t);
+  store.json(item, (d) => { for (let i = 0; i < 80_000; i += 1) d.properties[`p${i}`] = i; });
+  const start = performance.now();
+  const report = await validate(store.root, { mode: 'deep' });
+  assert.ok(performance.now() - start < 3000, `it took ${Math.round(performance.now() - start)} ms`);
+  assert.ok(newRules(report).includes('ITM-011'));
+});
+
 // Rows
 
 test('a row out of the window is found in the rows when the footer hides it', async (t) => {
@@ -466,8 +529,8 @@ test('a row out of the window is found in the rows when the footer hides it', as
 
 // Parquet pages whose sizes are not true
 
-const number = (value) => {
-  let left = BigInt(value) * 2n;
+const varint = (value) => {
+  let left = BigInt(value);
   const out = [];
   do {
     out.push(Number(left & 127n) | (left > 127n ? 128 : 0));
@@ -475,6 +538,7 @@ const number = (value) => {
   } while (left > 0n);
   return out;
 };
+const number = (value) => varint(BigInt(value) * 2n);
 const i32 = (value) => [0x15, ...number(value)];
 const pageOf = (body, { size = body.length, count = 90, encoding = 0 } = {}) => [
   ...i32(0), ...i32(size), ...i32(body.length), 0x2c, ...i32(count), ...i32(encoding), ...i32(3), ...i32(3), 0, 0, ...body,
@@ -506,7 +570,6 @@ for (const [name, page, edit, rule, says] of [
   ['a page that unpacks to 2 GB', pageOf([0x10, 0], { size: 2 ** 31 - 1 }), (c) => { c.codec = 'LZ4_RAW'; }, 'CRL-008', 'unpack to more than'],
   ['a page of 2 thousand million values', pageOf([...levels, ...values], { count: 2 ** 31 - 1 }), undefined, 'PQT-001', 'holds 2147483647 values'],
   ['a level run of 200 million values', pageOf([6, 0, 0, 0, 0x80, 0x84, 0xaf, 0xbf, 1, 1, ...values]), undefined, 'PQT-001', 'more values than its page'],
-  ['an index run of 200 million values', pageOf([...levels, 1, 0x80, 0x84, 0xaf, 0xbf, 1, 1], { encoding: 8 }), undefined, 'PQT-001', 'more values than its page'],
   ['an LZ4 match longer than the page', pageOf([0x1f, 0, 1, 0, ...Array(2000).fill(255), 0], { size: 367 }), (c) => { c.codec = 'LZ4_RAW'; }, 'PQT-001', 'longer than it says'],
   ['an LZ4 block shorter than it says', pageOf([0x10, 0], { size: 367 }), (c) => { c.codec = 'LZ4_RAW'; }, 'PQT-001', 'shorter than it says'],
   ['a page outside its column', pageOf([...levels, ...values]), (c) => { c.total_compressed_size = 40n; }, 'PQT-001', 'not inside its column'],
@@ -606,6 +669,9 @@ const refused = (t, file, rule, says) => {
 
 const two = rawPage(0, [[5, v1(2, PLAIN)]], [1, 0, 0, 0, 2, 0, 0, 0]);
 const text = { type: 'BYTE_ARRAY' };
+// The indexes of 2 rows, as [width, head of the run, its bytes].
+const indexes = (...body) => rawPage(0, [[5, v1(2, RLE_DICTIONARY)]], body);
+const pair = rawPage(2, [[7, dictionary(2)]], [1, 0, 0, 0, 2, 0, 0, 0]);
 // The first value says that it has 2 thousand million bytes. Only the decoder looks at the length of a value.
 const tooLong = rawPage(0, [[5, v1(2, PLAIN)]], [0xff, 0xff, 0xff, 0x7f, 0, 0, 0, 0]);
 for (const [name, file, rule, says] of [
@@ -635,13 +701,35 @@ for (const [name, file, rule, says] of [
     'CRL-008', /a DECIMAL/],
   ['a schema that counts its columns wrong', fileOf([cell('a', tooLong, text), cell('b', two)], 2, (m) => { m.schema[0].num_children = 1; }),
     'PQT-001', /the schema says it has 1 columns, it lists 2/],
-  // Nothing before the decoder sees these two, so what it does has to become a finding.
-  ['a page the decoder stops in too early', fileOf([cell('x', rawPage(3, [[8, v2(2, PLAIN, { nulls: 1 })]], [1, 0, 0, 0]))], 2), 'PQT-001', /gives 1 values/],
+  ['nulls in a column that has none', fileOf([cell('x', rawPage(3, [[8, v2(2, PLAIN, { nulls: 1 })]], [1, 0, 0, 0]))], 2), 'PQT-001', /says it has 1 nulls, its levels have 0/],
   ['runs of true and false', fileOf([cell('x', rawPage(0, [[5, v1(2, RLE)]], [6, 0, 0, 0, ...HUGE, 1]), { type: 'BOOLEAN' })], 2),
     'CRL-008', /the encoding RLE/],
   ['a page header of 70 kB', fileOf([cell('x', rawPage(0, [[5, v1(2, PLAIN)], [6, [0x18, 0xf0, 0xa2, 4, ...Array(70_000).fill(0), 0]]], [1, 0, 0, 0, 2, 0, 0, 0]))], 2),
     'CRL-008', /a page header of \d+ bytes/],
-  ['a value the decoder stops at', fileOf([cell('a', tooLong, text), cell('b', tooLong, text)], 2), 'PQT-001', /Invalid typed array length/],
+  ['a value that does not end in its page', fileOf([cell('a', tooLong, text)], 2), 'PQT-001', /does not have the bytes of its values/],
+  ['a last value that runs on into the next page', fileOf([cell('a', [...rawPage(0, [[5, v1(1, PLAIN)]], [2, 0, 0, 0, 65]), ...rawPage(0, [[5, v1(1, PLAIN)]], [1, 0, 0, 0, 65])], text)], 2),
+    'PQT-001', /does not have the bytes of its values/],
+  ['a dictionary with a value that does not end in its page', fileOf([cell('a', [...rawPage(2, [[7, dictionary(1)]], [9, 0, 0, 0, 65]), ...indexes(1, 4, 0)], text)], 2),
+    'PQT-001', /does not have the bytes of its values/],
+  ['indexes with no dictionary', fileOf([cell('x', indexes(1, 4, 1))], 2), 'PQT-001', /indexes and no dictionary/],
+  ['an index of one run past the dictionary', fileOf([cell('x', [...pair, ...indexes(2, 4, 2)])], 2), 'PQT-001', /an index past its dictionary/],
+  ['a packed index past the dictionary', fileOf([cell('x', [...pair, ...indexes(2, 3, 0b1000, 0)])], 2), 'PQT-001', /an index past its dictionary/],
+  ['an index run of 200 million values', fileOf([cell('x', [...pair, ...indexes(1, ...HUGE, 1)])], 2), 'PQT-001', /more values than its page/],
+  ['an index into an empty dictionary', fileOf([cell('x', [...rawPage(2, [[7, dictionary(0)]], []), ...indexes(0)])], 2), 'PQT-001', /an index past its dictionary/],
+  ['a dictionary in an encoding of indexes', fileOf([cell('x', [...rawPage(2, [[7, [...i32(2), ...i32(RLE_DICTIONARY), 0]]], [1, 0, 0, 0, 2, 0, 0, 0]), ...indexes(1, 4, 1)])], 2),
+    'CRL-008', /a dictionary in the encoding RLE_DICTIONARY/],
+  ['nulls that the levels do not have', fileOf([cell('x', rawPage(3, [[8, v2(2, PLAIN, { nulls: 2, levels: 2 })]], [4, 1]), { repetition_type: 'OPTIONAL' })], 2),
+    'PQT-001', /says it has 2 nulls, its levels have 0/],
+  ['nulls that only the levels have', fileOf([cell('x', rawPage(3, [[8, v2(2, PLAIN, { levels: 2 })]], [4, 0, ...Array(8).fill(1)]), { repetition_type: 'OPTIONAL' })], 2),
+    'PQT-001', /says it has 0 nulls, its levels have 2/],
+  ['a level that is not 0 or 1', fileOf([cell('x', rawPage(3, [[8, v2(2, PLAIN, { levels: 2 })]], [4, 3, ...Array(8).fill(1)]), { repetition_type: 'OPTIONAL' })], 2),
+    'PQT-001', /a level that is not 0 or 1/],
+  ['levels in the old packed encoding', fileOf([cell('x', rawPage(0, [[5, [...i32(2), ...i32(PLAIN), ...i32(4), ...i32(3), 0]]], [2, 0, 0, 0, 4, 1, ...Array(8).fill(1)]), { repetition_type: 'OPTIONAL' })], 2),
+    'CRL-008', /levels in the encoding BIT_PACKED/],
+  ['a file that does not start with PAR1', Buffer.concat([Buffer.from('XXXX'), fileOf([cell('x', two)], 2).subarray(4)]), 'PQT-001', /does not start with PAR1/],
+  ['a page of 9 MB', fileOf([cell('x', rawPage(0, [[5, v1(2, PLAIN)]], Buffer.alloc(9e6)))], 2), 'CRL-008', /a page of 9000000 bytes/],
+  // Nothing before the decoder sees this one, so its own error has to become a finding.
+  ['a value the decoder stops at', fileOf([cell('a', two, { type: 'FIXED_LEN_BYTE_ARRAY' }), cell('b', two, { type: 'FIXED_LEN_BYTE_ARRAY' })], 2), 'PQT-001', /missing fixed length/],
 ]) {
   test(`${name} is a finding and not the end of the process`, (t) => {
     // This allocates nothing, so a guard that is gone is seen before the decoder runs.
@@ -687,6 +775,69 @@ test('pages of our own are read as they are', async () => {
   for (const got of [raw, rows]) {
     assert.deepEqual(Object.entries(got), [['plain', [1, 2]], ['v2', [1, 2]], ['gap', [null, 5]], ['index', [9, 7]], ['__proto__', [1, 2]]]);
   }
+});
+
+test('no value of a column goes through a parser of the decoder', async () => {
+  const words = rawPage(0, [[5, v1(2, PLAIN)]], [1, 0, 0, 0, 123, 2, 0, 0, 0, 0xff, 0xfe]);
+  const kinds = [
+    ...['UTF8', 'JSON', 'BSON', 'ENUM'].map((converted_type) => ({ converted_type })),
+    ...['STRING', 'JSON', 'BSON', 'UUID', 'GEOMETRY', 'GEOGRAPHY', 'FLOAT16', 'ENUM', 'VARIANT'].map((type) => ({ logical_type: { type } })), {},
+  ];
+  for (const kind of kinds) {
+    const file = new Uint8Array(fileOf([cell('x', words, { ...text, ...kind })], 2));
+    const { raw } = await readRows(file, parquetMetadata(file, { geoparquet: false }));
+    assert.deepEqual(raw.x.map((v) => [...v]), [[123], [0xff, 0xfe]], JSON.stringify(kind));
+  }
+});
+
+test('a page of indexes with no dictionary does not pass in a good file', async (t) => {
+  const store = new Copy(t);
+  const bytes = new Uint8Array(store.read(parquet));
+  const { raw } = await readRows(bytes, parquetMetadata(bytes, { geoparquet: false }));
+  const packed = (width) => {
+    const out = Array(12 * width).fill(0);
+    raw.co2_ppm.forEach((v, i) => { for (let b = 0; b < width; b += 1) if (v >> b & 1) out[(i * width + b) >> 3] |= 1 << ((i * width + b) & 7); });
+    return [width, 25, ...out];
+  };
+  // One LZ4 run of literals, so that the codec is still that of the opensensor key.
+  const body = [...levels, ...packed(12)];
+  const block = [0xf0, ...(body.length - 15 < 255 ? [body.length - 15] : [255, body.length - 270]), ...body];
+  withPage(store, pageOf(block, { size: body.length, encoding: RLE_DICTIONARY }), (c) => { c.codec = 'LZ4_RAW'; });
+  const report = await validate(store.root, { mode: 'deep' });
+  assert.deepEqual(newRules(report), ['PQT-001']);
+  assert.equal(report.result, 'fail');
+});
+
+test('the time limit of a run stops the check of a file between two pages', () => {
+  const file = new Uint8Array(fileOf([cell('x', [...pair, ...indexes(1, 4, 1)])], 2));
+  let calls = 0;
+  const tick = () => { calls += 1; if (calls === 2) throw new Stopped('enough'); };
+  assert.throws(() => checkPages(file, parquetMetadata(file, { geoparquet: false }), LIMITS, tick), Stopped);
+});
+
+// A file with one DECIMAL statistic of this many bytes. The writer has no way to make one.
+const withStatistic = (size, field) => {
+  const file = fileOf([cell('x', two, { type: 'FIXED_LEN_BYTE_ARRAY', type_length: 4, converted_type: 'DECIMAL', precision: 9, scale: 1 })], 2);
+  const from = file.length - 8 - file.readUInt32LE(file.length - 8);
+  // The end of the facts of the column, its offset of 4 as field 9. The statistics are field 12.
+  const at = file.indexOf(Buffer.from([0x26, 8, 0]), from) + 2;
+  const stats = Buffer.concat([Buffer.from([0x3c, field << 4 | 8, ...varint(size)]), Buffer.alloc(size, 0x7f), Buffer.from([0])]);
+  const footer = Buffer.concat([file.subarray(from, at), stats, file.subarray(at, -8)]);
+  const length = Buffer.alloc(4);
+  length.writeUInt32LE(footer.length);
+  return Buffer.concat([file.subarray(0, from), footer, length, Buffer.from('PAR1')]);
+};
+test('a long statistic is a limit and takes no time', async (t) => {
+  const store = new Copy(t);
+  for (const [size, field] of [[1025, 1], [1025, 2], [1025, 5], [1025, 6], [1_000_000, 1]]) {
+    store.write(parquet, withStatistic(size, field));
+    const start = performance.now();
+    const report = await validate(store.root);
+    assert.match(report.findings.find((f) => f.rule === 'OST-CRL-008' && f.path === parquet)?.message, /a statistic of \d+ bytes/, `field ${field}`);
+    assert.ok(performance.now() - start < 3000);
+  }
+  store.write(parquet, withStatistic(4, 1));
+  assert.ok(!newRules(await validate(store.root)).includes('CRL-008'));
 });
 
 test('a footer with a number of a million bytes or a million levels takes no time', () => {

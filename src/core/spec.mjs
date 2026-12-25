@@ -10,15 +10,23 @@ const CORE = {
 };
 
 export const makeSpec = ({ pin, checks, canonical, portolan, schemas }) => {
-  const ajv = new Ajv({ allErrors: true, strict: false, logger: false });
-  addFormats(ajv);
-  for (const [url, schema] of schemas) ajv.addSchema(schema, url);
+  const ajvOf = (allErrors) => {
+    const ajv = new Ajv({ allErrors, strict: false, logger: false });
+    addFormats(ajv);
+    for (const [url, schema] of schemas) ajv.addSchema(schema, url);
+    return ajv;
+  };
+  const full = ajvOf(true);
+  // Ajv copies its list of errors again and again, so a large document with very many faults would take minutes. This one
+  // stops at the first fault. It is made only when it is needed.
+  let quick;
   const registries = checks.loadRegistries();
   // The two schemas of the profile itself are checked by validateDocument.
   const own = new Set(['schema.json', 'profile.json'].map((name) => `${pin.published}${name}`));
 
-  const run = (url, doc) => {
-    const validate = ajv.getSchema(url);
+  const run = (url, doc, large) => {
+    if (large) quick ??= ajvOf(false);
+    const validate = (large ? quick : full).getSchema(url);
     if (validate(doc)) return [];
     const texts = validate.errors.map((e) => `${e.instancePath || '(root)'} ${e.message}`);
     return [`${url} ${[...new Set(texts)].slice(0, 6).join(', ')}`];
@@ -30,12 +38,13 @@ export const makeSpec = ({ pin, checks, canonical, portolan, schemas }) => {
     accessOf: portolan.accessOf,
     markdownErrors: portolan.markdownErrors,
     canonical,
-    // STAC 1.1.0 core and every pinned extension. unknown lists the extensions no pin covers.
-    stac: (doc) => {
+    // STAC 1.1.0 core and every pinned extension. unknown lists the extensions no pin covers. large asks for the first
+    // fault of each schema only.
+    stac: (doc, large = false) => {
       // Each one once, since a document can name the same extension any number of times.
       const named = Array.isArray(doc.stac_extensions) ? [...new Set(doc.stac_extensions)].filter((u) => typeof u === 'string' && !own.has(u)) : [];
       const unknown = named.filter((url) => !Object.hasOwn(pin.schemas, url));
-      const errors = [CORE[doc.type], ...named.filter((url) => Object.hasOwn(pin.schemas, url))].flatMap((url) => run(url, doc));
+      const errors = [CORE[doc.type], ...named.filter((url) => Object.hasOwn(pin.schemas, url))].flatMap((url) => run(url, doc, large));
       return { errors, unknown };
     },
     // The single document rules of the profile, by the code of stac-opensensor.

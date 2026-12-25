@@ -16,9 +16,13 @@ export const LIMITS = {
   listPages: 1000,
   // A page has at most 1000 keys, which takes about 0.5 MB.
   listBytes: 2 * 1024 * 1024,
+  // The names of one listing, which are all kept. A board makes about 70,000 a year.
+  listNames: 500_000,
   // A file holds 15 minutes. Both are far above one row per 10 seconds, and they bound the memory of a hostile file.
   rows: 100_000,
   unpackedBytes: 64 * 1024 * 1024,
+  // One page. Writers make pages of about 1 MB, and those of a board are far smaller.
+  pageBytes: 8 * 1024 * 1024,
   // Rows times columns. A few bytes of a file can stand for any number of cells, and many columns can share them.
   cells: 1_000_000,
 };

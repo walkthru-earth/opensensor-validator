@@ -72,7 +72,8 @@ const main = async () => {
     allowHosts: values['allow-host'],
     limits: Object.fromEntries(Object.entries(limits).filter(([, value]) => value !== undefined)),
   });
-  const json = `${JSON.stringify(report, null, 2)}\n`;
+  // Only when it is asked for, since the JSON of a large report takes a lot of memory.
+  const json = values.json || values.output ? `${JSON.stringify(report, null, 2)}\n` : undefined;
   const shown = values.json ? json : textOf(report, { all: values.all });
   if (values.output) {
     try {

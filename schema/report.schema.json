@@ -3,7 +3,7 @@
   "title": "Validator report",
   "description": "What --json prints and validate() returns. New members can be added. A member of this list keeps its meaning within one major version.",
   "type": "object",
-  "required": ["tool", "spec", "target", "mode", "listing", "started", "duration_ms", "transfer", "result", "complete", "partial", "severity_changes", "counts", "summary", "findings"],
+  "required": ["tool", "spec", "target", "mode", "listing", "started", "duration_ms", "transfer", "result", "complete", "partial", "severity_changes", "counts", "summary", "findings_left_out", "findings"],
   "additionalProperties": false,
   "definitions": {
     "count": { "type": "integer", "minimum": 0 },
@@ -65,8 +65,14 @@
         "by_rule": { "type": "object", "propertyNames": { "$ref": "#/definitions/rule" }, "additionalProperties": { "$ref": "#/definitions/count" } }
       }
     },
+    "findings_left_out": {
+      "description": "How many findings of a rule are not in findings, since the report holds at most 1000 of one rule. summary and result count them all.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/definitions/rule" },
+      "additionalProperties": { "$ref": "#/definitions/count" }
+    },
     "findings": {
-      "description": "Errors first, then by rule and path. A rule gives at most one finding for one path.",
+      "description": "Errors first, then by rule and path. A rule gives at most one finding for one path, and at most 1000 in all.",
       "type": "array",
       "items": {
         "type": "object",

@@ -1,5 +1,5 @@
 // The anonymous S3 listing of a store. The Collection itself declares where it is, in partition:glob and storage:schemes.
-import { NoListing, Stopped, Unread } from './http.mjs';
+import { NoListing, Stopped, TooLarge, Unread } from './http.mjs';
 
 const ENTITY = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 const unescape = (text) => text.replace(/&(?:#(\d+)|#x([0-9a-f]+)|(amp|lt|gt|quot|apos));/gi, (all, dec, hex, name) => {
@@ -26,14 +26,21 @@ const field = (xml, name) => {
   return end < 0 ? undefined : unescape(xml.slice(at + open.length, end));
 };
 
+// The longest key that S3 allows, in bytes. A key has at most as many characters.
+const MAX_KEY = 1024;
+
 export const parsePage = (xml) => {
   if (!xml.includes('<ListBucketResult')) throw new Unread('the answer is not an S3 listing');
   // IsTruncated comes before the entries, so only the last tag shows that all of them are there.
   if (!xml.trimEnd().endsWith('</ListBucketResult>')) throw new Unread('the listing is cut before its end');
+  // S3 writes these two with no attribute, no prefix and no comment. The parser sees no other form, so an answer with one
+  // could hide a file.
+  if (xml.includes('<!') || /<\/?(?:[\w.-]+:(?:Contents|CommonPrefixes)|(?:Contents|CommonPrefixes)(?!>))/.test(xml)) throw new Unread('the listing has a form that S3 does not write');
   const objects = blocks(xml, 'Contents')
     .map((entry) => ({ key: field(entry, 'Key'), size: Number(field(entry, 'Size')) }));
   const folders = blocks(xml, 'CommonPrefixes').map((entry) => field(entry, 'Prefix'));
   if (objects.some(({ key }) => key === undefined) || folders.includes(undefined)) throw new Unread('an entry of the listing has no name');
+  if (objects.some(({ key }) => key.length > MAX_KEY) || folders.some((name) => name.length > MAX_KEY)) throw new Unread(`a name of the listing is longer than ${MAX_KEY} characters`);
   // A page that does not say whether it is the last one, or names no next page, is not a complete listing.
   const more = field(xml, 'IsTruncated');
   const next = field(xml, 'NextContinuationToken');
@@ -67,6 +74,7 @@ const list = async (store, bucketUrl, prefix, delimiter) => {
     const found = parsePage(new TextDecoder().decode(answer.bytes));
     objects.push(...found.objects);
     folders.push(...found.folders);
+    if (objects.length + folders.length > store.budget.limits.listNames) throw new TooLarge(`the listing has more than ${store.budget.limits.listNames} names`);
     if (found.next === undefined) return { objects, folders };
     if (found.next === token) throw new Unread('the listing does not advance');
     token = found.next;

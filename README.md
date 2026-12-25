@@ -40,6 +40,7 @@ Header mode never reads a data page and never builds the File Item again. A stor
 - A changed byte in a data page, or rows that are not those the footer describes.
 - A wrong `file:checksum`.
 - `table:columns` that is removed, empty or lacks a column, and a wrong mean between the smallest and the largest value.
+- A file that does not start with `PAR1`, or whose schema counts its columns wrong at the root.
 - An extra asset, link or property in a File Item that the profile and the schemas allow.
 - Rows out of order, a repeated sequence number, a row out of its window that the footer statistics hide, or a value that
   is set while its sensor is not valid.
@@ -73,6 +74,9 @@ A fault wins, so a run with a fault and a failed read gives 1. `complete` in the
 
 `--max-files` checks only the newest files of each Thing. The report then has `partial: true`, the finding `OST-CRL-003`
 and, as text, `PASS of a part`. Look at `partial` before you call a store good.
+
+The report holds at most 1000 findings of one rule. `findings_left_out` says how many more there are of which rule. The
+counts in `summary` and the result take in all of them, so use those and not the length of `findings`.
 
 `--json` prints the report and `--output <file>` writes it. Its schema is
 [schema/report.schema.json](schema/report.schema.json).
@@ -113,7 +117,9 @@ say that the run is not complete.
 - In a local folder a symbolic link is never followed and only regular files are opened. The folder you name can be a link.
 - Each read and the run have limits on size, time and redirects. The sizes inside a Parquet file are compared with its
   bytes and with a limit before anything is allocated. A file of more than 1,000,000 cells, its rows times its columns,
-  is not read in deep mode.
+  is not read in deep mode, and neither is one with a page of more than 8 MB. A column statistic of more than 1 kB in the
+  footer is refused in header mode too.
+- A listing of more than 500,000 names is not used, and the run is `incomplete`.
 - A README.md or AGENTS.md of more than 256 kB, a document with a list of more than 10,000 entries, and one with more
   than 1000 columns are not checked. Like every limit of one file they give `OST-CRL-008`.
 - A document that is not JSON is reported with a position and never with its text.
