@@ -120,8 +120,11 @@ say that the run is not complete.
   is not read in deep mode, and neither is one with a page of more than 8 MB. A column statistic of more than 1 kB in the
   footer is refused in header mode too.
 - A listing of more than 500,000 names is not used, and the run is `incomplete`.
-- A README.md or AGENTS.md of more than 256 kB, a document with a list of more than 10,000 entries, and one with more
-  than 1000 columns are not checked. Like every limit of one file they give `OST-CRL-008`.
+- A README.md or AGENTS.md of more than 256 kB is not checked. Neither is a document or an `opensensor` key with a list
+  or an object of more than 10,000 entries or a text of more than 10,000 characters, one with more than 1000 columns, or a
+  Collection whose extent starts more than 9999 years before `updated`. Like every limit of one file they give
+  `OST-CRL-008`.
+- A very large document is reported with the first fault of each schema and not with every one.
 - A document that is not JSON is reported with a position and never with its text.
 - Text of a store is cleaned of control characters before it is printed.
 
@@ -130,6 +133,15 @@ say that the run is not complete.
 The boards write LZ4_RAW pages with PLAIN values. Deep mode reads LZ4_RAW and uncompressed pages, with PLAIN or
 dictionary values. Another codec or encoding, a dictionary of BOOLEAN, a DECIMAL and a nested column give `OST-CRL-008`
 and so `incomplete`, not a fault. Two columns of one name are a fault, `OST-PQT-001`, since the rows cannot be told apart.
+
+Files of other writers can be good Parquet that deep mode does not read. That alone gives `incomplete` and never
+`fail`.
+
+- Pages in SNAPPY, which is the default of DuckDB and pyarrow, and pages in ZSTD or GZIP.
+- A BOOLEAN column that pyarrow writes with data pages of version 2, since its values are runs.
+- The DELTA and BYTE_STREAM_SPLIT encodings, which DuckDB uses for its Parquet version 2.
+
+To have such a file read, write it with LZ4_RAW or no compression, and with data pages of version 1.
 
 ## What a pass proves
 

@@ -2,7 +2,7 @@
 // document, or give a pass for something that was not checked.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parquetMetadata } from 'hyparquet';
@@ -496,22 +496,83 @@ test('a document with a very long list is not checked entry by entry', async (t)
   }
 });
 
-test('a document with very many faults takes no time', async (t) => {
-  const store = new Copy(t);
-  store.json(item, (d) => { for (let i = 0; i < 80_000; i += 1) d.assets[`p${i}`] = {}; });
-  const start = performance.now();
-  const report = await validate(store.root, { mode: 'json' });
-  assert.ok(performance.now() - start < 8000, `it took ${Math.round(performance.now() - start)} ms`);
-  assert.ok(newRules(report).includes('DOC-002'));
+test('a document with an object of very many keys is not checked', async (t) => {
+  for (const [path, edit] of [
+    [item, (d) => { for (let i = 0; i < 80_000; i += 1) d.properties[`p${i}`] = i; }],
+    [item, (d) => { for (let i = 0; i < 80_000; i += 1) d.assets[`p${i}`] = {}; }],
+    [collection, (d) => { for (let i = 0; i < 80_000; i += 1) d['opensensor:scales'][`p${i}`] = {}; }],
+  ]) {
+    const store = new Copy(t);
+    store.json(path, edit);
+    const report = await validate(store.root, { mode: 'deep' });
+    assert.match(report.findings.find((f) => f.rule === 'OST-CRL-008' && f.path === path).message, /object of more than 10000 keys/);
+    assert.equal(report.result, 'incomplete');
+  }
 });
 
-test('a File Item with very many properties takes no time', async (t) => {
+// Below the limit of the keys of one object. Each entry has more than one fault.
+// A fault inside an if or a oneOf gives one or two lines more, that this part of the schema does not match.
+const FAULTS = Object.fromEntries(Array.from({ length: 9000 }, (_, i) => [`p${i}`, { title: 1 }]));
+const faultsIn = (report, rule, path) => {
+  const { message } = report.findings.find((f) => f.rule === rule && f.path === path);
+  return message.match(/must (be|have|match|contain|NOT)/g).length;
+};
+
+test('a document with very many faults is checked up to the first one of each schema', async (t) => {
+  for (const [path, edit, rules] of [
+    [item, (d) => { Object.assign(d.assets, FAULTS); d.assets.data.title = ''; delete d.assets.data['file:size']; }, { 'OST-DOC-002': 1, 'OST-ITM-001': 2 }],
+    [collection, (d) => { d['opensensor:scales'] = FAULTS; }, { 'OST-COL-001': 3 }],
+    [collection, (d) => { d.links = Array.from({ length: 9000 }, () => ({ rel: 'item', href: '/x' })); }, { 'OST-COL-001': 2 }],
+  ]) {
+    const store = new Copy(t);
+    store.json(path, edit);
+    const report = await validate(store.root, { mode: 'json' });
+    assert.deepEqual(Object.fromEntries(Object.keys(rules).map((rule) => [rule, faultsIn(report, rule, path)])), rules, JSON.stringify(rules));
+    assert.equal(report.result, 'fail');
+  }
+});
+
+test('a large document goes to the code of the spec only when its schemas find nothing', () => {
+  const doc = JSON.parse(readFileSync(`${FIXTURE}${collection}`));
+  const { profile } = loadSpec();
+  assert.deepEqual(profile(collection, doc, true), []);
+  // No schema sees this one.
+  assert.match(profile(collection, { ...doc, 'opensensor:primary': 'nothing' }, true).join(), /primary nothing is not a column/);
+  const bad = { ...doc, title: 1, keywords: [], license: 'x' };
+  assert.equal(profile(collection, bad, true).length, 1);
+  assert.match(profile(collection, bad, true)[0], /^data\/keywords must [^,]+, data must match "then" schema$/);
+  assert.ok(profile(collection, bad)[0].split(',').length >= 3);
+});
+
+test('a footer key with very many faults is checked up to the first one', async (t) => {
   const store = new Copy(t);
-  store.json(item, (d) => { for (let i = 0; i < 80_000; i += 1) d.properties[`p${i}`] = i; });
-  const start = performance.now();
-  const report = await validate(store.root, { mode: 'deep' });
-  assert.ok(performance.now() - start < 8000, `it took ${Math.round(performance.now() - start)} ms`);
-  assert.ok(newRules(report).includes('ITM-011'));
+  store.key(FILE, 'opensensor', (d) => { d.sensors = Array(9000).fill({ a: 1 }); });
+  assert.equal(faultsIn(await validate(store.root), 'OST-PQT-008', parquet), 1);
+  store.key(FILE, 'opensensor', (d) => { d.sensors = Array(10_001).fill({}); });
+  const report = await validate(store.root);
+  assert.deepEqual(newRules(report), ['CRL-008']);
+  assert.match(report.findings.find((f) => f.rule === 'OST-CRL-008').message, /list of more than 10000/);
+});
+
+test('a text of many characters is not compared with a pattern', async (t) => {
+  const store = new Copy(t);
+  store.json(collection, (d) => { d.providers.at(-1).email = `a@${'.'.repeat(60_000)}@`; });
+  const report = await validate(store.root);
+  assert.deepEqual(newRules(report), ['CRL-008']);
+  assert.match(report.findings.find((f) => f.rule === 'OST-CRL-008').message, /text of more than 10000 characters/);
+  // Below that limit there can still be many of them, so a long document is a large one.
+  store.json(collection, (d) => { d.providers = Array.from({ length: 30 }, () => ({ name: 'x', roles: ['host'], email: `a@${'.'.repeat(9000)}@` })); });
+  assert.equal(faultsIn(await validate(store.root), 'OST-COL-001', collection), 2);
+});
+
+test('an extent that starts millions of years ago does not end the process', (t) => {
+  // The spec makes one link for each year. A short text can stand for any number of them.
+  const store = new Copy(t);
+  plant(store);
+  store.json(collection, (d) => { d.extent.temporal.interval[0][0] = '-9e8'; });
+  const report = command(store.root, 'json');
+  assert.match(report.findings.find((f) => f.rule === 'OST-CRL-008' && f.path === collection).message, /more than 9999 years/);
+  assert.ok(newRules(report).includes('DOC-002'));
 });
 
 // Rows
@@ -776,6 +837,21 @@ test('pages of our own are read as they are', async () => {
   for (const got of [raw, rows]) {
     assert.deepEqual(Object.entries(got), [['plain', [1, 2]], ['v2', [1, 2]], ['gap', [null, 5]], ['index', [9, 7]], ['__proto__', [1, 2]]]);
   }
+});
+
+test('a last packed run with more padding than it needs is read', async () => {
+  // DuckDB fills the last run of indexes up to 256 values. This file is one of its own.
+  const duck = new Uint8Array(readFileSync(new URL('fixtures/duckdb-padded.parquet', import.meta.url)));
+  assert.deepEqual((await readRows(duck, parquetMetadata(duck, { geoparquet: false }))).raw.x, Array.from({ length: 90 }, (_, i) => i % 9));
+  const padded = (groups, bytes) => fileOf([cell('x', [...pair, ...indexes(1, ...varint(BigInt(groups * 2 + 1)), 0b10, ...Array(bytes - 1).fill(0xff))])], 2);
+  const full = new Uint8Array(padded(256, 256));
+  assert.deepEqual((await readRows(full, parquetMetadata(full, { geoparquet: false }))).raw.x, [1, 2]);
+  // The bytes of the padding have to be there, and there is a limit to it.
+  assert.throws(() => guard(padded(256, 255)), /a page ends too early/);
+  assert.throws(() => guard(padded(257, 257)), (e) => e instanceof TooLarge && /padding/.test(e.message));
+  // A run of one value has no padding, and neither has one of indexes with no bits.
+  assert.throws(() => guard(fileOf([cell('x', [...pair, ...indexes(1, 6, 1)])], 2)), /more values than its page/);
+  assert.throws(() => guard(fileOf([cell('x', [...rawPage(2, [[7, dictionary(1)]], [1, 0, 0, 0]), ...rawPage(3, [[8, v2(2, RLE_DICTIONARY)]], [0, 5])])], 2)), /more values than its page/);
 });
 
 test('no value of a column goes through a parser of the decoder', async () => {

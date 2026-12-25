@@ -5,6 +5,7 @@ import { listThing, listingOf } from './listing.mjs';
 import { MAX_COLUMNS } from './pages.mjs';
 import { readFooter, readRows, summaryOf } from './parquet.mjs';
 import { show } from './report.mjs';
+import { isLarge } from './spec.mjs';
 
 const TYPES = { catalog: 'Catalog', collection: 'Collection', item: 'Feature' };
 const PROFILE_RULE = { catalog: 'CAT-001', collection: 'COL-001', item: 'ITM-001' };
@@ -59,24 +60,6 @@ const parseError = (e) => {
   return /end of JSON/.test(e.message) ? 'it is not JSON, it ends too early' : 'it is not JSON';
 };
 
-// A month Catalog links at most a few thousand files. The checks of a list can take a time that grows with the square of
-// its length, and the limit on the time of a run cannot stop them.
-const MAX_LIST = 10_000;
-// The values of a document that is checked for every fault of a schema and not only for the first one.
-const MANY_VALUES = 40_000;
-const checkLists = (doc) => {
-  // No recursion, since a document can nest deeper than the stack.
-  const left = [doc];
-  let values = 0;
-  while (left.length > 0) {
-    const value = left.pop();
-    values += 1;
-    if (Array.isArray(value) && value.length > MAX_LIST) throw new TooLarge(`it has a list of more than ${MAX_LIST} entries`);
-    if (value !== null && typeof value === 'object') for (const inner of Object.values(value)) left.push(inner);
-  }
-  return values;
-};
-
 // Reads one STAC document and runs the checks that need only itself. null means missing, undefined means not usable.
 export const readDocument = async (run, store, path, kind) => {
   const label = store.label(path);
@@ -96,7 +79,7 @@ export const readDocument = async (run, store, path, kind) => {
       report.add('DOC-001', label, `its type is not ${TYPES[kind]}`, { expected: TYPES[kind], actual: parsed?.type ?? null });
       return undefined;
     }
-    large = checkLists(parsed) > MANY_VALUES;
+    large = isLarge(parsed, bytes.length);
     // The checks compare the columns with each other and search the README for each one. Any entry counts, with a name or
     // not, and a text has a length too.
     const columns = [parsed.item_assets?.data, parsed.assets?.data].map((data) => data?.['table:columns']);
@@ -108,7 +91,7 @@ export const readDocument = async (run, store, path, kind) => {
     const { errors, unknown } = spec.stac(doc, large);
     if (errors.length > 0) report.add('DOC-002', label, errors.join(', '));
     if (unknown.length > 0) report.add('DOC-003', label, unknown.join(', '));
-    const profile = spec.profile(path, doc);
+    const profile = spec.profile(path, doc, large);
     if (kind === 'collection') profile.push(...spec.columnErrors(doc));
     if (profile.length > 0) report.add(PROFILE_RULE[kind], label, profile.join(', '));
   });

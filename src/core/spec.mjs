@@ -2,6 +2,7 @@
 // It takes them as arguments, so a web page can load them in its own way. src/node/spec.mjs loads them from vendor/.
 import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
+import { TooLarge } from './http.mjs';
 
 const CORE = {
   Catalog: 'https://schemas.stacspec.org/v1.1.0/catalog-spec/json-schema/catalog.json',
@@ -9,24 +10,60 @@ const CORE = {
   Feature: 'https://schemas.stacspec.org/v1.1.0/item-spec/json-schema/item.json',
 };
 
-export const makeSpec = ({ pin, checks, canonical, portolan, schemas }) => {
+// A month Catalog links at most a few thousand files. The checks of a list can take a time that grows with the square of
+// its length, and so can a pattern on a text. The limit on the time of a run cannot stop them.
+const MAX_ENTRIES = 10_000;
+// A document above one of these is checked for the first fault of each schema and not for every one. A Catalog has the
+// most values, and nothing but its links.
+const MANY_VALUES = { Catalog: 40_000, other: 10_000 };
+const MANY_BYTES = { Catalog: Infinity, other: 256 * 1024 };
+
+// Throws when one part of a document is beyond a limit. Says whether the document as a whole is a large one.
+export const isLarge = (doc, bytes) => {
+  // No recursion, since a document can nest deeper than the stack.
+  const left = [doc];
+  let values = 0;
+  while (left.length > 0) {
+    const value = left.pop();
+    values += 1;
+    if (typeof value === 'string' && value.length > MAX_ENTRIES) throw new TooLarge(`it has a text of more than ${MAX_ENTRIES} characters`);
+    if (value === null || typeof value !== 'object') continue;
+    const inner = Object.values(value);
+    if (inner.length > MAX_ENTRIES) throw new TooLarge(`it has ${Array.isArray(value) ? `a list of more than ${MAX_ENTRIES} entries` : `an object of more than ${MAX_ENTRIES} keys`}`);
+    for (const one of inner) left.push(one);
+  }
+  const kind = doc?.type === 'Catalog' ? 'Catalog' : 'other';
+  return values > MANY_VALUES[kind] || bytes > MANY_BYTES[kind];
+};
+
+const MAX_YEARS = 9999;
+const yearOf = (text) => (typeof text === 'string' ? Number(text.slice(0, 4)) : NaN);
+
+// profile is the list of the schemas of the profile, each as [url, schema] like those of schemas.
+export const makeSpec = ({ pin, checks, canonical, portolan, schemas, profile: profileSchemas }) => {
   const ajvOf = (allErrors) => {
     const ajv = new Ajv({ allErrors, strict: false, logger: false });
     addFormats(ajv);
-    for (const [url, schema] of schemas) ajv.addSchema(schema, url);
+    for (const [url, schema] of [...schemas, ...profileSchemas]) ajv.addSchema(schema, url);
     return ajv;
   };
   const full = ajvOf(true);
   // Ajv copies its list of errors again and again, so a large document with very many faults would take minutes. This one
   // stops at the first fault. It is made only when it is needed.
-  let quick;
+  let made;
+  const quick = () => (made ??= ajvOf(false));
+  // The code of the spec has an Ajv of its own that lists every fault. So a large document first meets the same schemas
+  // here, and goes to that code only when they find nothing.
+  const firstFault = (names, doc) => {
+    for (const name of names) if (!quick().validate(`${pin.published}${name}`, doc)) return [quick().errorsText()];
+    return [];
+  };
   const registries = checks.loadRegistries();
   // The two schemas of the profile itself are checked by validateDocument.
   const own = new Set(['schema.json', 'profile.json'].map((name) => `${pin.published}${name}`));
 
   const run = (url, doc, large) => {
-    if (large) quick ??= ajvOf(false);
-    const validate = (large ? quick : full).getSchema(url);
+    const validate = (large ? quick() : full).getSchema(url);
     if (validate(doc)) return [];
     const texts = validate.errors.map((e) => `${e.instancePath || '(root)'} ${e.message}`);
     return [`${url} ${[...new Set(texts)].slice(0, 6).join(', ')}`];
@@ -48,16 +85,26 @@ export const makeSpec = ({ pin, checks, canonical, portolan, schemas }) => {
       return { errors, unknown };
     },
     // The single document rules of the profile, by the code of stac-opensensor.
-    profile: (file, doc) => {
+    profile: (file, doc, large = false) => {
+      // A Catalog has no schema in the profile.
+      const first = large && doc.type !== 'Catalog' ? firstFault(['profile.json', 'schema.json'], doc) : [];
+      if (first.length > 0) return first;
       try {
+        // The spec makes a link for each year from the start of a Collection to its last update.
+        if (yearOf(doc.updated) - yearOf(doc.extent?.temporal?.interval?.[0]?.[0]) > MAX_YEARS) throw new TooLarge(`its extent starts more than ${MAX_YEARS} years before updated`);
         return checks.validateDocument(file, doc, registries).errors;
       } catch (e) {
+        if (e instanceof TooLarge) throw e;
         return [`the profile check stopped on this document, ${e.message}`];
       }
     },
     // The columns of a Collection are those of its template, so the template check holds for them too.
     columnErrors: (doc) => checks.templateColumnErrors(doc, registries.columnRegistry),
-    footer: (doc) => checks.footerErrors(doc, registries.columnRegistry),
+    // bytes is the length of the key as text.
+    footer: (doc, bytes) => {
+      const first = isLarge(doc, bytes) ? firstFault(['footer.json'], doc) : [];
+      return first.length > 0 ? first : checks.footerErrors(doc, registries.columnRegistry);
+    },
     geoKey: (doc) => checks.geoKeyErrors(doc),
   };
 };

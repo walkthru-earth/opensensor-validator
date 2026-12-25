@@ -88,7 +88,12 @@ export const unpackLz4 = (input, size) => {
 const UNPACK = { LZ4_RAW: unpackLz4 };
 export const compressors = UNPACK;
 
-// The runs of a level or index list. They may not hold more values than the page has. see gets each value and how many
+// The values that the last packed run of a list may hold beyond those of the page. The format sets no limit to them and
+// says that a reader ignores them. DuckDB fills a run up to 256 values.
+const MAX_PADDING = 2048;
+
+// The runs of a level or index list. They may not hold more values than the page has, except for the padding of a packed
+// run, whose bytes have to be in the page like those of any other. see gets each value and how many
 // times it comes. A width is at most 24, so that a value fits in four bytes from any bit.
 const walkRuns = (view, start, width, count, see) => {
   let at = start;
@@ -102,17 +107,21 @@ const walkRuns = (view, start, width, count, see) => {
       if (i === 4) broken('a run length is too long');
     }
     const run = Math.floor(head / 2);
-    // A bit packed run counts groups of 8, so the last one can be padded.
-    const values = head % 2 ? run * 8 : run;
-    if (values === 0 || values > count - seen + (head % 2 ? 7 : 0)) broken('a run holds more values than its page');
-    const size = head % 2 ? run * width : Math.ceil(width / 8);
+    const packed = head % 2 === 1;
+    // A packed run counts groups of 8, so the last one can be padded. With a width of 0 no byte stands for its values.
+    const values = packed ? run * 8 : run;
+    const over = values - (count - seen);
+    const spare = !packed ? 0 : width === 0 ? 7 : Infinity;
+    if (values === 0 || over > spare) broken('a run holds more values than its page');
+    const size = packed ? run * width : Math.ceil(width / 8);
     if (at + size > view.byteLength) broken('a page ends too early');
+    if (over > MAX_PADDING) throw new TooLarge(`it has a run with ${over} values of padding, the limit is ${MAX_PADDING}`);
     const valueAt = (bit) => {
       let value = 0;
       for (let i = 0; i < 4 && (bit >> 3) + i < size; i += 1) value |= view.getUint8(at + (bit >> 3) + i) << (8 * i);
       return value >>> (bit & 7);
     };
-    if (head % 2 === 0) see(valueAt(0), values);
+    if (!packed) see(valueAt(0), values);
     else for (let i = 0; i < values && seen + i < count; i += 1) see(valueAt(i * width) & (2 ** width - 1), 1);
     at += size;
     seen += values;

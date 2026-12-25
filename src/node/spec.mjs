@@ -10,5 +10,6 @@ const read = (path) => JSON.parse(readFileSync(new URL(`../../${path}`, import.m
 export const loadSpec = () => {
   const pin = read('spec.json');
   const schemas = Object.keys(pin.schemas).map((url) => [url, read(`vendor/schemas/${url.slice('https://'.length)}`)]);
-  return makeSpec({ pin, checks, canonical, portolan, schemas });
+  const profile = ['schema.json', 'profile.json', 'footer.json'].map((name) => [`${pin.published}${name}`, read(`vendor/stac-opensensor/json-schema/${name}`)]);
+  return makeSpec({ pin, checks, canonical, portolan, schemas, profile });
 };

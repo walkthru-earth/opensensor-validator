@@ -86,7 +86,7 @@ const checkKeys = (add, summary, spec, thing, collection) => {
   let valid = false;
   if (!footer) add('PQT-008', keys.has('opensensor') ? 'the opensensor key is not JSON' : 'there is no opensensor key');
   else {
-    const errors = spec.footer(footer);
+    const errors = spec.footer(footer, keys.get('opensensor').length);
     valid = errors.length === 0;
     if (footer.thing?.id !== thing) errors.push(`thing.id is ${show(footer.thing?.id)}, the folder is ${thing}`);
     if (collection && footer.thing?.mobility !== collection['opensensor:mobility']) errors.push('thing.mobility is not that of the Collection');
