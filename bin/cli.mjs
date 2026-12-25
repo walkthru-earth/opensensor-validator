@@ -1,0 +1,77 @@
+#!/usr/bin/env node
+import { writeFileSync } from 'node:fs';
+import { parseArgs } from 'node:util';
+import { EntryError, RULES, TOOL, exitCodeOf, loadSpec, textOf, validate } from '../src/index.mjs';
+
+const usage = `usage: ${TOOL.name} [options] <folder or https URL>
+
+The target is a store, a Thing folder, or its catalog.json or collection.json.
+
+  --mode <mode>        json reads the STAC documents, header adds each Parquet footer,
+                       deep adds the rows and the checksum. The default is header
+  --json               print the JSON report
+  --output <file>      write the JSON report to a file too
+  --all                print every finding, not three of each rule
+  --max-files <n>      check only the newest n files of each Thing
+  --no-list            do not ask the store for a listing
+  --allow-host <host>  also follow a redirect to this host, can be given again
+  --concurrency <n>    reads at the same time, 8 by default
+  --timeout <s>        limit of one read in seconds, 20 by default
+  --max-seconds <s>    limit of the run in seconds, 900 by default
+  --max-bytes <n>      limit of the bytes read, 1 GiB by default
+  --rules              print the rules
+  --version            print the version and the commit of the profile
+
+The exit code is 0 for a pass, 1 for an error in the store, and 2 for a wrong
+option or a store that could not be read in full.
+`;
+
+const main = async () => {
+  let values;
+  let positionals;
+  try {
+    ({ values, positionals } = parseArgs({
+      allowPositionals: true,
+      options: {
+        mode: { type: 'string' }, json: { type: 'boolean' }, output: { type: 'string' }, all: { type: 'boolean' },
+        'max-files': { type: 'string' }, 'no-list': { type: 'boolean' }, 'allow-host': { type: 'string', multiple: true },
+        concurrency: { type: 'string' }, timeout: { type: 'string' }, 'max-seconds': { type: 'string' }, 'max-bytes': { type: 'string' },
+        rules: { type: 'boolean' }, version: { type: 'boolean' }, help: { type: 'boolean' },
+      },
+    }));
+  } catch (e) {
+    throw new EntryError(e.message);
+  }
+  if (values.help) return [usage, 0];
+  if (values.version) return [`${TOOL.name} ${TOOL.version}, stac-opensensor ${loadSpec().pin.commit}\n`, 0];
+  if (values.rules) return [`${[...RULES.values()].map((r) => `${r.id} ${r.severity} ${r.mode} ${r.title}`).join('\n')}\n`, 0];
+  if (positionals.length !== 1) throw new EntryError('give one folder or one https URL');
+  const number = (name, factor = 1) => {
+    if (values[name] === undefined) return undefined;
+    if (!/^[1-9][0-9]{0,12}$/.test(values[name])) throw new EntryError(`--${name} is a whole number above 0`);
+    return Number(values[name]) * factor;
+  };
+  const limits = {
+    concurrency: number('concurrency'), requestMs: number('timeout', 1000), totalMs: number('max-seconds', 1000), totalBytes: number('max-bytes'),
+  };
+  const report = await validate(positionals[0], {
+    mode: values.mode,
+    list: !values['no-list'],
+    maxFiles: number('max-files'),
+    allowHosts: values['allow-host'],
+    limits: Object.fromEntries(Object.entries(limits).filter(([, value]) => value !== undefined)),
+  });
+  const json = `${JSON.stringify(report, null, 2)}\n`;
+  if (values.output) writeFileSync(values.output, json);
+  return [values.json ? json : textOf(report, { all: values.all }), exitCodeOf(report)];
+};
+
+try {
+  const [text, code] = await main();
+  process.stdout.write(text);
+  process.exitCode = code;
+} catch (e) {
+  // Anything else is a fault of the tool, and the store is not known to be good or bad.
+  process.stderr.write(e instanceof EntryError ? `${e.message}\nuse --help for the options\n` : `${e.stack}\n`);
+  process.exitCode = 2;
+}

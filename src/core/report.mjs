@@ -1,0 +1,88 @@
+// Collects findings and gives the report. Text of a store is hostile, so control characters never reach the output.
+import { INCOMPLETE, PREFIX, RULES, SEVERITIES } from './rules.mjs';
+
+const MAX_TEXT = 600;
+// C0 and C1 controls, line separators and the marks that change the text direction.
+const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]+/g;
+export const clean = (value) => {
+  const text = String(value).replace(UNSAFE, ' ');
+  return text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)} ...` : text;
+};
+const plain = (value) => {
+  if (value === undefined) return undefined;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'boolean' || value === null) return value;
+  return clean(typeof value === 'string' ? value : JSON.stringify(value, (k, v) => (typeof v === 'bigint' ? String(v) : v)));
+};
+
+export class Report {
+  #findings = [];
+
+  #seen = new Set();
+
+  counts = { things: 0, catalogs: 0, items: 0, data_files: 0, rows: 0 };
+
+  // One finding per rule and path. The first one stays, so deep mode does not repeat what header mode said.
+  add(name, path, message, { expected, actual } = {}) {
+    const rule = RULES.get(`${PREFIX}-${name}`);
+    if (!rule) throw new Error(`no rule ${name}`);
+    const key = `${rule.id}\n${path}`;
+    if (this.#seen.has(key)) return;
+    this.#seen.add(key);
+    this.#findings.push({
+      rule: rule.id,
+      severity: rule.severity,
+      path: clean(path),
+      message: clean(message),
+      ...(expected === undefined ? {} : { expected: plain(expected) }),
+      ...(actual === undefined ? {} : { actual: plain(actual) }),
+    });
+  }
+
+  finish(facts) {
+    const order = (f) => SEVERITIES.indexOf(f.severity);
+    const text = (a, b) => (a < b ? -1 : Number(a > b));
+    const findings = this.#findings.toSorted((a, b) => order(a) - order(b) || text(a.rule, b.rule) || text(a.path, b.path));
+    const count = (severity) => findings.filter((f) => f.severity === severity).length;
+    const byRule = {};
+    for (const { rule } of findings) byRule[rule] = (byRule[rule] ?? 0) + 1;
+    const complete = !findings.some((f) => INCOMPLETE.has(f.rule));
+    // An unread file is not a fault of the store, so on its own it gives incomplete and not fail.
+    const faults = findings.some((f) => f.severity === 'error' && !INCOMPLETE.has(f.rule));
+    return {
+      ...facts,
+      result: faults ? 'fail' : complete ? 'pass' : 'incomplete',
+      complete,
+      counts: this.counts,
+      summary: { error: count('error'), warning: count('warning'), info: count('info'), by_rule: byRule },
+      findings,
+    };
+  }
+}
+
+export const exitCodeOf = (report) => ({ pass: 0, fail: 1, incomplete: 2 })[report.result];
+
+const size = (bytes) => (bytes < 1e4 ? `${bytes} bytes` : bytes < 1e6 ? `${(bytes / 1e3).toFixed(1)} kB` : `${(bytes / 1e6).toFixed(2)} MB`);
+export const textOf = (report, { all = false, examples = 3 } = {}) => {
+  const lines = [];
+  for (const [rule, total] of Object.entries(report.summary.by_rule)) {
+    const { severity, title } = RULES.get(rule);
+    lines.push(`${severity} ${rule} ${title}. ${total} ${total === 1 ? 'finding' : 'findings'}`);
+    const mine = report.findings.filter((f) => f.rule === rule);
+    for (const f of all ? mine : mine.slice(0, examples)) {
+      lines.push(`  ${f.path}`);
+      lines.push(`    ${f.message}`);
+      if (f.expected !== undefined) lines.push(`    expected ${f.expected}`);
+      if (f.actual !== undefined) lines.push(`    actual ${f.actual}`);
+    }
+    if (!all && total > examples) lines.push(`  and ${total - examples} more, use --all`);
+  }
+  if (lines.length > 0) lines.push('');
+  const { counts, summary, transfer } = report;
+  lines.push(`${report.target}`);
+  lines.push(`mode ${report.mode}, ${counts.things} Things, ${counts.catalogs} Catalogs, ${counts.items} File Items, `
+    + `${counts.data_files} data files, ${counts.rows} rows`);
+  lines.push(`${transfer.requests} reads, ${size(transfer.bytes)}, ${(report.duration_ms / 1000).toFixed(1)} s`);
+  lines.push(`${report.result.toUpperCase()}, ${summary.error} errors, ${summary.warning} warnings, ${summary.info} infos`);
+  return `${lines.join('\n')}\n`;
+};

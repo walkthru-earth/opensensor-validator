@@ -1,0 +1,359 @@
+// The checks of one Thing folder, thing=<uuid>/.
+import { Stopped, TooLarge, Unread } from './http.mjs';
+import { checkFooter, checkRows, compareItem, itemWanted, templateDigestOf } from './file.mjs';
+import { listThing, listingOf } from './listing.mjs';
+import { readFooter, summaryOf } from './parquet.mjs';
+
+const TYPES = { catalog: 'Catalog', collection: 'Collection', item: 'Feature' };
+const PROFILE_RULE = { catalog: 'CAT-001', collection: 'COL-001', item: 'ITM-001' };
+const DAY = /^year=(\d{4})\/month=(\d{2})\/day=(\d{2})\/([^/]+)$/;
+const TOP = new Set(['collection.json', 'README.md', 'AGENTS.md', 'thumbnail.png', 'items.parquet']);
+const HOST_FILE = /^year=\d{4}\/(month=\d{2}\/)?(catalog\.json|README\.md|AGENTS\.md)$/;
+
+export const pool = async (items, size, work) => {
+  let next = 0;
+  let stopped = false;
+  const run = async () => {
+    while (next < items.length && !stopped) {
+      const item = items[next];
+      next += 1;
+      try {
+        await work(item);
+      } catch (e) {
+        stopped = true;
+        throw e;
+      }
+    }
+  };
+  // allSettled, so no read goes on after this returns.
+  const done = await Promise.allSettled(Array.from({ length: Math.min(size, items.length) }, run));
+  const failed = done.find((d) => d.status === 'rejected');
+  if (failed) throw failed.reason;
+};
+
+// Runs one read. A store that cannot be read gives CRL-001, a fault of the object itself gives the rule named.
+export const attempt = async ({ report }, label, rule, work) => {
+  try {
+    return await work();
+  } catch (e) {
+    if (e instanceof Stopped) throw e;
+    if (e instanceof Unread) report.add('CRL-001', label, e.message);
+    else if (e instanceof TooLarge) report.add(rule, label, e.message);
+    else report.add(rule, label, `the check stopped, ${e.message}`);
+    return undefined;
+  }
+};
+
+// Reads one STAC document and runs the checks that need only itself. null means missing, undefined means not usable.
+export const readDocument = async (run, store, path, kind) => {
+  const label = store.label(path);
+  const { report, spec } = run;
+  return attempt(run, label, 'DOC-001', async () => {
+    const bytes = await store.get(path);
+    if (bytes === null) return null;
+    let doc;
+    try {
+      doc = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    } catch (e) {
+      report.add('DOC-001', label, `it is not JSON in UTF-8, ${e.message}`);
+      return undefined;
+    }
+    if (doc?.type !== TYPES[kind]) {
+      report.add('DOC-001', label, `its type is not ${TYPES[kind]}`, { expected: TYPES[kind], actual: doc?.type ?? null });
+      return undefined;
+    }
+    const { errors, unknown } = spec.stac(doc);
+    if (errors.length > 0) report.add('DOC-002', label, errors.join(', '));
+    if (unknown.length > 0) report.add('DOC-003', label, unknown.join(', '));
+    const profile = spec.profile(path, doc);
+    if (kind === 'collection') profile.push(...spec.columnErrors(doc));
+    if (profile.length > 0) report.add(PROFILE_RULE[kind], label, profile.join(', '));
+    return doc;
+  });
+};
+
+// README.md and AGENTS.md beside a Catalog or a Collection.
+export const checkMarkdown = async (run, store, folder, doc) => {
+  const kind = doc.type === 'Collection' ? 'collection' : 'catalog';
+  for (const [name, section] of [['README.md', 'Readme'], ['AGENTS.md', 'Agents']]) {
+    const label = store.label(folder + name);
+    await attempt(run, label, 'FIL-003', async () => {
+      const bytes = await store.get(folder + name);
+      if (bytes === null) {
+        run.report.add('FIL-002', label, 'it is not in the store');
+        return;
+      }
+      const errors = run.spec.markdownErrors(`${kind}${section}`, new TextDecoder().decode(bytes), doc);
+      if (errors.length > 0) run.report.add('FIL-003', label, errors.join(', '));
+    });
+  }
+};
+
+const links = (doc, rel) => (Array.isArray(doc?.links) ? doc.links : []).filter((l) => l?.rel === rel && typeof l.href === 'string').map((l) => l.href);
+
+// The objects of the Thing folder as path to size, or undefined when the store gives no listing.
+const listFiles = async (run, store, collection) => {
+  const { report } = run;
+  if (store.local) return store.list();
+  const label = store.label('');
+  if (!run.options.list) {
+    report.add('CRL-004', label, 'the listing is switched off');
+    return undefined;
+  }
+  const place = collection ? listingOf(store, collection, run.spec) : { reason: 'there is no Collection that names the store' };
+  if (place.reason) {
+    report.add('CRL-004', label, place.reason);
+    return undefined;
+  }
+  try {
+    const files = await listThing(store, place);
+    if (files.size > 0) {
+      run.places.push(place);
+      return files;
+    }
+    report.add('CRL-004', label, 'the listing is empty, so the store does not list this folder');
+  } catch (e) {
+    if (e instanceof Stopped) throw e;
+    report.add('CRL-004', label, e.message);
+  }
+  return undefined;
+};
+
+const isDate = (y, m, d) => {
+  const date = new Date(Date.UTC(Number(y), Number(m) - 1, Number(d)));
+  return date.getUTCFullYear() === Number(y) && date.getUTCMonth() === Number(m) - 1 && date.getUTCDate() === Number(d);
+};
+
+// Sorts the listed objects into Items and data files, and reports names that are not part of the layout.
+const sortFiles = ({ report, names }, store, files) => {
+  const items = new Set();
+  const data = new Set();
+  for (const path of files.keys()) {
+    const label = store.label(path);
+    const day = DAY.exec(path);
+    if (day) {
+      const name = names.exec(day[4]);
+      if (!isDate(day[1], day[2], day[3])) report.add('NAM-002', label, 'the folder is not a date');
+      else if (!name) report.add('NAM-001', label, 'readers of the partition glob still read it when it ends in .parquet');
+      else (day[4].endsWith('.json') ? items : data).add(path.slice(0, path.lastIndexOf('.')));
+    } else if (/^year=/.test(path) && /\.(parquet|json)$/.test(path) && !path.endsWith('/catalog.json')) {
+      report.add('NAM-002', label, 'it is not in a year=YYYY/month=MM/day=DD folder');
+    } else if (!TOP.has(path) && !HOST_FILE.test(path)) {
+      report.add('NAM-003', label, 'nothing in the profile names it');
+    }
+  }
+  return { items, data };
+};
+
+// Walks the year and month Catalogs. Returns the stems the month Catalogs link.
+const walkCatalogs = async (run, store, collection, listed) => {
+  const { report, thing } = run;
+  const linked = new Set();
+  const withItems = (depth) => new Set([...(listed?.items ?? [])].map((stem) => stem.split('/').slice(0, depth).join('/')));
+  // isLinked is undefined when the parent could not be read, and then nothing is said about its link.
+  const open = async (folder, isLinked, id) => {
+    const path = `${folder}/catalog.json`;
+    const doc = await readDocument(run, store, path, 'catalog');
+    if (doc === null) {
+      if (isLinked) report.add('LNK-001', store.label(path), 'its parent links it and it is not in the store');
+      else report.add('LNK-003', store.label(path), 'the folder has File Items and no Catalog');
+      return undefined;
+    }
+    if (isLinked === false) report.add('LNK-003', store.label(path), 'its parent does not link it');
+    if (!doc) return undefined;
+    report.counts.catalogs += 1;
+    if (doc.id !== id) report.add('CAT-002', store.label(path), 'the id does not fit the folder', { expected: id, actual: doc.id ?? null });
+    await checkMarkdown(run, store, `${folder}/`, doc);
+    return doc;
+  };
+  const inside = (doc, rel, pattern) => new Set(links(doc, rel).filter((href) => pattern.test(href)).map((href) => href.slice(2)));
+
+  const years = new Set([...inside(collection, 'child', /^\.\/year=\d{4}\/catalog\.json$/)].map((path) => path.split('/')[0]));
+  for (const year of [...new Set([...years, ...withItems(1)])].sort()) {
+    const yearDoc = await open(year, collection ? years.has(year) : undefined, `${thing}-${year.slice(5)}`);
+    const months = new Set([...inside(yearDoc, 'child', /^\.\/month=\d{2}\/catalog\.json$/)].map((path) => `${year}/${path.split('/')[0]}`));
+    const present = [...withItems(2)].filter((folder) => folder.startsWith(`${year}/`));
+    for (const month of [...new Set([...months, ...present])].sort()) {
+      const monthDoc = await open(month, yearDoc ? months.has(month) : undefined, `${thing}-${year.slice(5)}-${month.slice(-2)}`);
+      if (!monthDoc) continue;
+      const mine = new Set();
+      for (const href of links(monthDoc, 'item')) {
+        const [, day, name] = /^\.\/(day=\d{2})\/([^/]+)$/.exec(href) ?? [];
+        if (day && run.names.test(name) && name.endsWith('.json')) mine.add(`${month}/${day}/${name.slice(0, -5)}`);
+      }
+      for (const stem of mine) {
+        linked.add(stem);
+        if (listed && !listed.items.has(stem)) report.add('LNK-001', store.label(`${stem}.json`), `${month}/catalog.json links it and it is not in the store`);
+      }
+      const unlinked = [...(listed?.items ?? [])].filter((stem) => stem.startsWith(`${month}/`) && !mine.has(stem));
+      for (const stem of unlinked) report.add('LNK-002', store.label(`${stem}.json`), `${month}/catalog.json does not link it`);
+    }
+  }
+  return linked;
+};
+
+const checkItem = ({ report, thing, collection }, store, stem, item) => {
+  const label = store.label(`${stem}.json`);
+  const [, year, month, day, name] = DAY.exec(stem);
+  const wrong = [];
+  if (item.id !== `${year}-${month}-${day}_${name}`) wrong.push(`id is ${item.id}, its path gives ${year}-${month}-${day}_${name}`);
+  if (item.collection !== thing) wrong.push(`collection is ${item.collection}, the folder is ${thing}`);
+  if (collection && item.properties?.['opensensor:mobility'] !== collection['opensensor:mobility']) wrong.push('the mobility is not that of the Collection');
+  if (wrong.length > 0) report.add('ITM-002', label, wrong.join(', '));
+};
+
+const slotOf = (stem) => {
+  const [, year, month, day, name] = DAY.exec(stem);
+  return Date.UTC(Number(year), Number(month) - 1, Number(day), Number(name.slice(5, 7)), Number(name.slice(7, 9))) * 1000;
+};
+
+// One Item and its data file.
+const checkPair = async (run, store, stem, { listed, linked, hint }) => {
+  const { report, options } = run;
+  const itemPath = `${stem}.json`;
+  const dataPath = `${stem}.parquet`;
+  const itemLabel = store.label(itemPath);
+  const dataLabel = store.label(dataPath);
+  const hasItem = listed ? listed.items.has(stem) : linked.has(stem);
+  const hasData = listed ? listed.data.has(stem) : undefined;
+  const pair = { stem, item: undefined, facts: undefined };
+  if (hasItem) {
+    const item = await readDocument(run, store, itemPath, 'item');
+    if (item === null) {
+      report.add('LNK-001', itemLabel, 'a month Catalog links it and it is not in the store');
+      return pair;
+    }
+    if (item) {
+      report.counts.items += 1;
+      pair.item = item;
+      checkItem(run, store, stem, item);
+    }
+    if (hasData === false) report.add('PAR-001', itemLabel, `${dataPath} is not in the store`);
+  }
+  if (hasData === false) return pair;
+  if (options.mode === 'json') {
+    if (!hasItem) report.add('PAR-003', dataLabel, 'json mode does not read the file, so it cannot tell whether the profile allows it');
+    return pair;
+  }
+
+  await attempt(run, dataLabel, 'PQT-001', async () => {
+    const deep = options.mode === 'deep';
+    const read = await readFooter(store, dataPath, hint, deep);
+    if (store.ignoresRange) report.add('CRL-005', store.label(''), 'it answers a range request with the whole file');
+    if (read === null) {
+      report.add('PAR-001', hasItem ? itemLabel : dataLabel, `${dataPath} is not in the store`);
+      return;
+    }
+    const summary = summaryOf(read.metadata);
+    report.counts.data_files += 1;
+    report.counts.rows += summary.rows;
+    pair.facts = checkFooter(run, { path: dataLabel, slot: slotOf(stem) }, read, summary);
+    if (pair.item) compareItem(run, itemLabel, pair.item, pair.facts);
+    else if (!hasItem) {
+      const { wanted, reason } = itemWanted(pair.facts);
+      report.add(wanted ? 'PAR-002' : 'PAR-003', dataLabel, wanted ? `${itemPath} is not in the store` : reason);
+    }
+    if (deep) await checkRows(run, read.bytes, pair.facts, pair.item, itemLabel);
+  });
+  return pair;
+};
+
+// The Collection against all File Items that were read.
+const checkExtent = ({ report, spec, collection, options }, store, pairs, listed) => {
+  const { microsOf } = spec.canonical;
+  const label = store.label('collection.json');
+  const micros = (text) => (typeof text === 'string' ? microsOf(text) : NaN);
+  const seen = pairs.filter((p) => p.item).map(({ stem, item }) => ({
+    stem, bbox: item.bbox, start: micros(item.properties?.start_datetime), end: micros(item.properties?.end_datetime),
+  })).filter((s) => !Number.isNaN(s.start) && !Number.isNaN(s.end));
+  if (seen.length === 0) return;
+  const first = seen.reduce((a, b) => (b.start < a.start ? b : a));
+  const last = seen.reduce((a, b) => (b.end > a.end ? b : a));
+  const text = spec.canonical.rfc3339;
+  const { updated } = collection;
+  const start = collection.extent?.temporal?.interval?.[0]?.[0];
+  const box = collection.extent?.spatial?.bbox?.[0];
+  if (micros(updated) < last.end) report.add('COL-003', label, `${last.stem}.json ends later`, { expected: text(last.end), actual: updated });
+  if (micros(start) > first.start) report.add('COL-004', label, `${first.stem}.json starts earlier`, { expected: text(first.start), actual: start });
+  if (Array.isArray(box)) {
+    const out = seen.find(({ bbox }) => Array.isArray(bbox) && !(box[0] <= bbox[0] + 1e-9 && box[1] <= bbox[1] + 1e-9 && box[2] >= bbox[2] - 1e-9 && box[3] >= bbox[3] - 1e-9));
+    if (out) report.add('COL-005', label, `${out.stem}.json is outside`, { expected: out.bbox, actual: box });
+  }
+  if (!listed && micros(updated) > last.end) {
+    report.add('LNK-005', label, `${last.stem}.json is the newest one a month Catalog links`, { expected: updated, actual: text(last.end) });
+  }
+  if (!listed || options.maxFiles !== undefined) return;
+  const wide = [];
+  if (micros(start) < first.start) wide.push(`it starts at ${start}, the first File Item at ${text(first.start)}`);
+  if (micros(updated) > last.end) wide.push(`updated is ${updated}, the last File Item ends at ${text(last.end)}`);
+  if (wide.length > 0) report.add('COL-006', label, `${wide.join(', ')}. Files were removed or are not uploaded yet`);
+};
+
+// The files of a Thing against each other.
+const checkSeries = ({ report, spec, collection }, store, pairs) => {
+  const files = pairs.filter((p) => p.facts?.start !== undefined).map((p) => p.facts).sort((a, b) => a.start - b.start || a.end - b.end);
+  let latest;
+  for (const file of files) {
+    if (latest && file.start <= latest.end) report.add('SER-001', file.path, `it starts before ${latest.path} ends`);
+    if (!latest || file.end > latest.end) latest = file;
+  }
+  for (const mine of Map.groupBy(files.filter((f) => f.boot && f.sequence), (f) => f.boot).values()) {
+    mine.sort((a, b) => a.sequence[0] - b.sequence[0]);
+    mine.forEach((file, i) => {
+      const before = mine[i - 1];
+      if (before && file.sequence[0] <= before.sequence[1]) report.add('SER-002', file.path, `${before.path} holds the same numbers`, { expected: `more than ${before.sequence[1]}`, actual: file.sequence[0] });
+    });
+    mine.sort((a, b) => a.counter - b.counter);
+    mine.forEach((file, i) => {
+      const before = mine[i - 1];
+      if (!before) return;
+      if (file.counter === before.counter) report.add('SER-003', file.path, `${before.path} has the counter ${file.counter} too`);
+      else if (file.counter > before.counter + 1) report.add('SER-004', file.path, `the file before it, ${before.path}, has counter ${before.counter}, this one has ${file.counter}`);
+    });
+  }
+  const ready = pairs.filter((p) => p.item && p.facts?.footer && p.facts.end !== undefined);
+  const digest = templateDigestOf(collection);
+  if (ready.length === 0 || digest === undefined) return;
+  const newest = spec.canonical.latestFile(ready.map((p) => ({ name: p.stem.slice(p.stem.lastIndexOf('/') + 1), window: p.facts.slot, end: p.facts.end, facts: p.facts })));
+  const want = newest.facts.footer.template.sha256;
+  if (want !== digest) report.add('COL-008', store.label('collection.json'), `the newest file is ${newest.facts.path}`, { expected: want, actual: digest });
+};
+
+// store is rooted at the Thing folder. Returns the Collection, or null when it is missing.
+export const checkThing = async (parent, store, thing) => {
+  const { report, options } = parent;
+  report.counts.things += 1;
+  const label = store.label('collection.json');
+  let collection = await readDocument(parent, store, 'collection.json', 'collection');
+  if (collection === null) report.add('LNK-001', label, 'the Thing has no Collection');
+  const files = await listFiles(parent, store, collection);
+  // A board can upload while this runs. A Collection read after the listing covers every listed file.
+  if (files && !store.local && collection) collection = await readDocument(parent, store, 'collection.json', 'collection') ?? collection;
+  const id = thing ?? collection?.id;
+  const run = { ...parent, thing: id, collection: collection ?? undefined };
+  if (collection) {
+    if (collection.id !== id) report.add('COL-002', label, 'the id does not fit the folder', { expected: id, actual: collection.id ?? null });
+    const glob = String(collection['partition:glob'] ?? '');
+    if (!glob.includes(`/thing=${id}/`)) report.add('COL-007', label, glob, { expected: `thing=${id}` });
+    await checkMarkdown(run, store, '', collection);
+    const picture = collection.assets?.thumbnail?.href;
+    const name = typeof picture === 'string' && /^\.\/[A-Za-z0-9._-]+$/.test(picture) ? picture.slice(2) : undefined;
+    if (name) {
+      const found = files ? files.has(name) : await attempt(run, store.label(name), 'FIL-001', async () => (await store.tail(name, 16)) !== null);
+      if (found === false) report.add('FIL-001', store.label(name), 'the Collection names it and it is not in the store');
+    }
+  }
+
+  const listed = files && sortFiles(run, store, files);
+  const linked = await walkCatalogs(run, store, collection, listed);
+  const stems = [...(listed ? new Set([...listed.items, ...listed.data]) : linked)].sort();
+  const chosen = options.maxFiles === undefined ? stems : stems.slice(-options.maxFiles);
+  if (chosen.length < stems.length) report.add('CRL-003', store.label(''), `the newest ${chosen.length} of ${stems.length} files`);
+  const hint = { bytes: 8192, seen: false };
+  const pairs = [];
+  await pool(chosen, options.concurrency, async (stem) => { pairs.push(await checkPair(run, store, stem, { listed, linked, hint })); });
+  pairs.sort((a, b) => (a.stem < b.stem ? -1 : 1));
+  if (collection) checkExtent(run, store, pairs, listed);
+  checkSeries(run, store, pairs);
+  return collection;
+};

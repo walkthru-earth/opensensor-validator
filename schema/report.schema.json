@@ -1,0 +1,74 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Validator report",
+  "description": "What --json prints and validate() returns. New members can be added. A member of this list keeps its meaning within one major version.",
+  "type": "object",
+  "required": ["tool", "spec", "target", "mode", "listing", "started", "duration_ms", "transfer", "result", "complete", "counts", "summary", "findings"],
+  "additionalProperties": false,
+  "definitions": {
+    "count": { "type": "integer", "minimum": 0 },
+    "severity": { "enum": ["error", "warning", "info"] },
+    "rule": { "type": "string", "pattern": "^OST-[A-Z]{3}-[0-9]{3}$" }
+  },
+  "properties": {
+    "tool": {
+      "type": "object",
+      "required": ["name", "version"],
+      "properties": { "name": { "type": "string" }, "version": { "type": "string" } }
+    },
+    "spec": {
+      "description": "The stac-opensensor commit the rules come from.",
+      "type": "object",
+      "required": ["repository", "commit"],
+      "properties": { "repository": { "type": "string" }, "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" } }
+    },
+    "target": { "type": "string" },
+    "mode": { "enum": ["json", "header", "deep"] },
+    "listing": { "description": "Whether the objects of the store could be listed. Without it, files that no Catalog links stay unseen.", "type": "boolean" },
+    "started": { "type": "string", "format": "date-time" },
+    "duration_ms": { "$ref": "#/definitions/count" },
+    "transfer": {
+      "description": "Reads and the bytes of their bodies. Headers are not counted.",
+      "type": "object",
+      "required": ["requests", "bytes"],
+      "properties": { "requests": { "$ref": "#/definitions/count" }, "bytes": { "$ref": "#/definitions/count" } }
+    },
+    "result": {
+      "description": "fail when a rule with severity error found a fault, else incomplete when something could not be read, else pass. The exit codes are 1, 2 and 0.",
+      "enum": ["pass", "fail", "incomplete"]
+    },
+    "complete": { "description": "False when a read failed or a limit stopped the run.", "type": "boolean" },
+    "counts": {
+      "type": "object",
+      "required": ["things", "catalogs", "items", "data_files", "rows"],
+      "additionalProperties": { "$ref": "#/definitions/count" }
+    },
+    "summary": {
+      "type": "object",
+      "required": ["error", "warning", "info", "by_rule"],
+      "properties": {
+        "error": { "$ref": "#/definitions/count" },
+        "warning": { "$ref": "#/definitions/count" },
+        "info": { "$ref": "#/definitions/count" },
+        "by_rule": { "type": "object", "propertyNames": { "$ref": "#/definitions/rule" }, "additionalProperties": { "$ref": "#/definitions/count" } }
+      }
+    },
+    "findings": {
+      "description": "Errors first, then by rule and path. A rule gives at most one finding for one path.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["rule", "severity", "path", "message"],
+        "additionalProperties": false,
+        "properties": {
+          "rule": { "$ref": "#/definitions/rule" },
+          "severity": { "$ref": "#/definitions/severity" },
+          "path": { "description": "Relative to the target, or a full URL for a Thing on another host.", "type": "string" },
+          "message": { "type": "string" },
+          "expected": { "type": ["string", "number", "boolean", "null"] },
+          "actual": { "type": ["string", "number", "boolean", "null"] }
+        }
+      }
+    }
+  }
+}

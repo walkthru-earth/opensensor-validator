@@ -1,0 +1,152 @@
+// The entry point of the checks. It imports nothing of Node, so the same code can run in a browser.
+import pkg from '../../package.json' with { type: 'json' };
+import { Budget, HttpStore, LIMITS, Stopped, Unread, isPublicHttps } from './http.mjs';
+import { listThings } from './listing.mjs';
+import { Report } from './report.mjs';
+import { MODES } from './rules.mjs';
+import { attempt, checkMarkdown, checkThing, readDocument } from './thing.mjs';
+
+export { exitCodeOf, textOf } from './report.mjs';
+export { MODES, RULES } from './rules.mjs';
+export { LIMITS } from './http.mjs';
+export const TOOL = { name: pkg.name, version: pkg.version };
+
+// The target cannot be read at all, or an option is wrong. There is no report then.
+export class EntryError extends Error {}
+
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const THING_URL = new RegExp(`/thing=(${UUID})/collection\\.json$`);
+const THING_FOLDER = new RegExp(`^thing=(${UUID})$`);
+
+const checkOptions = ({ mode = 'header', list = true, maxFiles, allowHosts = [], limits = {} }) => {
+  if (!MODES.includes(mode)) throw new EntryError(`mode is one of ${MODES.join(', ')}`);
+  if (maxFiles !== undefined && !(Number.isInteger(maxFiles) && maxFiles > 0)) throw new EntryError('max files is a whole number above 0');
+  for (const [name, value] of Object.entries(limits)) {
+    if (!Object.hasOwn(LIMITS, name)) throw new EntryError(`${name} is not a limit`);
+    if (!(Number.isInteger(value) && value > 0)) throw new EntryError(`${name} is a whole number above 0`);
+  }
+  for (const host of allowHosts) if (!isPublicHttps(`https://${host}/`) || new URL(`https://${host}/`).host !== host) throw new EntryError(`${host} is not a public host name`);
+  const all = { ...LIMITS, ...limits };
+  return { mode, list, maxFiles, allowHosts, limits: all, concurrency: all.concurrency };
+};
+
+const checkRoot = async (run, store) => {
+  const { report } = run;
+  const root = await readDocument(run, store, 'catalog.json', 'catalog');
+  const local = store.local ? await store.things() : [];
+  if (root === null) {
+    if (local.length === 0) return false;
+    report.add('LNK-001', store.label('catalog.json'), 'the store has Things and no root Catalog');
+  }
+  const linked = new Set();
+  const things = [];
+  if (root) {
+    report.counts.catalogs += 1;
+    await checkMarkdown(run, store, '', root);
+    for (const link of (Array.isArray(root.links) ? root.links : []).filter((l) => l?.rel === 'child' && typeof l.href === 'string')) {
+      const near = new RegExp(`^\\./(thing=${UUID})/collection\\.json$`).exec(link.href);
+      const href = store.local || !URL.canParse(link.href, store.base) ? undefined : new URL(link.href, store.base).href;
+      const far = href && THING_URL.exec(href);
+      if (near && !linked.has(near[1])) {
+        linked.add(near[1]);
+        things.push([store.child(`${near[1]}/`), near[1].slice(6)]);
+      } else if (!near && far && isPublicHttps(href)) {
+        // The only way a run reaches another host by itself. A child link of the root names it.
+        run.origins.add(new URL(href).origin);
+        things.push([store.child('', href.slice(0, -'collection.json'.length)), far[1]]);
+      } else if (!near && /^http:/i.test(link.href)) {
+        report.add('CRL-006', store.label('catalog.json'), `child link ${link.href}`);
+      } else if (!near) {
+        report.add('CRL-007', store.label('catalog.json'), `child link ${link.href}`);
+      }
+    }
+  }
+  let newest;
+  const visit = async (child, id) => {
+    const collection = await checkThing(run, child, id);
+    const time = typeof collection?.updated === 'string' ? run.spec.canonical.microsOf(collection.updated) : NaN;
+    if (time > (newest?.time ?? 0)) newest = { time, id, updated: collection.updated };
+  };
+  for (const [child, id] of things) await visit(child, id);
+
+  // Things of the store that the root does not link.
+  let present = local;
+  if (!store.local && run.places.length > 0 && store.child(run.places[0].folder.split('/').at(-2)).base.startsWith(store.base)) {
+    const [place] = run.places;
+    const listsRoot = `${place.bucketUrl}/${place.folder}`.startsWith(decodeURI(store.base));
+    if (listsRoot) present = await attempt(run, store.label(''), 'CRL-001', () => listThings(store, place)) ?? [];
+  }
+  for (const folder of present.filter((name) => !linked.has(name)).sort()) {
+    const id = THING_FOLDER.exec(folder)?.[1];
+    const child = store.child(`${folder}/`);
+    const label = store.label(`${folder}/`);
+    const has = await attempt(run, label, 'CRL-001', async () => (await child.tail('collection.json', 16)) !== null);
+    if (!id) report.add('NAM-003', label, 'the folder is not thing= and a UUID in lower case');
+    else if (!has) report.add('NAM-003', label, 'the Thing has no Collection yet, so no Catalog links it');
+    else {
+      if (root) report.add('LNK-004', label, 'the root Catalog has no child link to it');
+      await visit(child, id);
+    }
+  }
+  if (root && newest && typeof root.updated === 'string' && run.spec.canonical.microsOf(root.updated) < newest.time) {
+    report.add('CAT-003', store.label('catalog.json'), `the Collection of ${newest.id} is newer`, { expected: newest.updated, actual: root.updated });
+  }
+  return true;
+};
+
+// Checks what a store holds. entry is catalog.json or collection.json, or undefined to try both.
+const checkStore = async (store, spec, given, { target, entry, folder, origins, budget }) => {
+  const report = new Report();
+  const started = Date.now();
+  const run = { report, spec, options: given, origins, places: [], names: new RegExp(`^${spec.canonical.FILE_NAME}\\.(?:parquet|json)$`) };
+  try {
+    const found = entry === 'collection.json' ? false : await checkRoot(run, store);
+    if (!found) {
+      if (entry === 'catalog.json') throw new EntryError(`${target} has no catalog.json`);
+      if (await store.tail('collection.json', 16) === null) throw new EntryError(`${target} has no ${entry ?? 'catalog.json or collection.json'}`);
+      await checkThing(run, store, THING_FOLDER.exec(folder)?.[1]);
+    }
+  } catch (e) {
+    if (e instanceof Unread) throw new EntryError(`${target} could not be read, ${e.message}`);
+    if (!(e instanceof Stopped)) throw e;
+    report.add('CRL-002', target, e.message);
+  }
+  return report.finish({
+    tool: TOOL,
+    spec: spec.pin,
+    target,
+    mode: given.mode,
+    listing: store.local || run.places.length > 0,
+    started: new Date(started).toISOString(),
+    duration_ms: Date.now() - started,
+    transfer: { requests: budget.requests, bytes: budget.bytes },
+  });
+};
+
+const split = (path) => {
+  const at = path.lastIndexOf('/');
+  const name = path.slice(at + 1);
+  return ['catalog.json', 'collection.json'].includes(name) ? [path.slice(0, at + 1), name] : [path.endsWith('/') ? path : `${path}/`, undefined];
+};
+
+// Checks a public store by its https URL, the root Catalog, a Thing Collection or the folder of one.
+export const validateUrl = async (target, spec, options = {}) => {
+  const given = checkOptions(options);
+  if (!isPublicHttps(target)) throw new EntryError(`${target} is not a public https URL`);
+  const url = new URL(target);
+  if (url.search || url.hash) throw new EntryError('the URL has a query or a fragment');
+  const [base, entry] = split(url.href);
+  const budget = new Budget(given.limits);
+  const origins = new Set([url.origin, ...given.allowHosts.map((host) => `https://${host}`)]);
+  const store = new HttpStore(base, { budget, origins, ...(options.fetcher ? { fetcher: options.fetcher } : {}) });
+  return checkStore(store, spec, given, { target, entry, origins, budget, folder: decodeURIComponent(base.split('/').at(-2)) });
+};
+
+// Checks a store that the caller opened, such as a local folder. open takes the budget and returns the store.
+export const validateFolder = async (target, spec, open, options = {}) => {
+  const given = checkOptions(options);
+  const [base, entry] = split(target);
+  const budget = new Budget(given.limits);
+  const store = open(base, budget);
+  return checkStore(store, spec, given, { target, entry, origins: new Set(), budget, folder: base.split('/').at(-2) });
+};

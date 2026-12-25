@@ -1,0 +1,144 @@
+// Reads a public store over https. It works in Node and in a browser, since it needs only fetch.
+// Only https is read. A redirect to another host is refused unless the caller allowed that host.
+export const LIMITS = {
+  jsonBytes: 2 * 1024 * 1024,
+  dataBytes: 32 * 1024 * 1024,
+  footerBytes: 1024 * 1024,
+  totalBytes: 1024 * 1024 * 1024,
+  requestMs: 20_000,
+  totalMs: 15 * 60_000,
+  redirects: 3,
+  tries: 3,
+  waitMs: 1000,
+  concurrency: 8,
+  listPages: 1000,
+};
+
+// The store may be fine, but the tool could not read it.
+export class Unread extends Error {}
+// A limit of the whole run was met, so nothing more is read.
+export class Stopped extends Error {}
+// The content is there and is larger than a limit allows.
+export class TooLarge extends Error {}
+
+// Counts what a run reads and holds the limits of the whole run.
+export class Budget {
+  requests = 0;
+
+  bytes = 0;
+
+  constructor(limits) {
+    this.limits = limits;
+    this.end = Date.now() + limits.totalMs;
+  }
+
+  check() {
+    if (Date.now() >= this.end) throw new Stopped(`the run reached its limit of ${this.limits.totalMs / 1000} seconds`);
+    if (this.bytes >= this.limits.totalBytes) throw new Stopped(`the run reached its limit of ${this.limits.totalBytes} bytes`);
+  }
+}
+
+// A name or address of the machine itself or of a local network. A store that names one is not a public store.
+const isLocal = (host) => /^(localhost|\[.*\]|\d+(\.\d+){3})$/i.test(host) || /\.(localhost|local|internal)$/i.test(host);
+export const isPublicHttps = (href) => {
+  if (!URL.canParse(href)) return false;
+  const url = new URL(href);
+  return url.protocol === 'https:' && url.username === '' && url.password === '' && !isLocal(url.hostname);
+};
+
+const collect = async (response, limit, budget) => {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response.body ?? []) {
+    size += chunk.length;
+    budget.bytes += chunk.length;
+    if (size > limit) throw new TooLarge(`it is larger than ${limit} bytes`);
+    chunks.push(chunk);
+  }
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, at);
+    at += chunk.length;
+  }
+  return out;
+};
+
+export class HttpStore {
+  // base ends with a slash. origins is the set of allowed origins, shared by the stores of one run.
+  constructor(base, { budget, origins, fetcher = fetch, prefix = '' }) {
+    Object.assign(this, { base, budget, origins, fetcher, prefix, local: false, ignoresRange: false });
+  }
+
+  child(folder, base = new URL(folder, this.base).href) {
+    const inside = base.startsWith(this.base);
+    return new HttpStore(base, { ...this, prefix: inside ? this.prefix + base.slice(this.base.length) : base });
+  }
+
+  label(path) { return this.prefix + path; }
+
+  async #once(href, headers) {
+    const { limits } = this.budget;
+    const signal = AbortSignal.timeout(limits.requestMs);
+    let at = href;
+    for (let hop = 0; ; hop += 1) {
+      if (!isPublicHttps(at)) throw new Unread(`${at} is not a public https address`);
+      if (!this.origins.has(new URL(at).origin)) throw new Unread(`${new URL(at).host} is another host, --allow-host allows it`);
+      this.budget.check();
+      this.budget.requests += 1;
+      const response = await this.fetcher(at, { redirect: 'manual', credentials: 'omit', signal, headers });
+      if (![301, 302, 303, 307, 308].includes(response.status)) return response;
+      await response.body?.cancel();
+      const location = response.headers.get('location');
+      if (!location || !URL.canParse(location, at)) throw new Unread('it redirects to no valid address');
+      if (hop >= limits.redirects) throw new Unread(`it redirects more than ${limits.redirects} times`);
+      at = new URL(location, at).href;
+    }
+  }
+
+  // Gives { bytes, status, headers }, or null when the store does not have the object.
+  // Amazon S3 answers 403 for a missing object to a reader that may not list, so 403 counts as missing.
+  async request(href, { headers = {}, limit }) {
+    const { limits } = this.budget;
+    for (let left = limits.tries - 1; ; left -= 1) {
+      try {
+        const response = await this.#once(href, headers);
+        if (response.status === 404 || response.status === 403 || response.status === 410) {
+          await response.body?.cancel();
+          return null;
+        }
+        if (!response.ok) {
+          await response.body?.cancel();
+          const error = new Unread(`HTTP ${response.status}`);
+          error.retry = response.status >= 500 || response.status === 429;
+          throw error;
+        }
+        return { bytes: await collect(response, limit, this.budget), status: response.status, headers: response.headers };
+      } catch (e) {
+        if (e instanceof Stopped || e instanceof TooLarge) throw e;
+        const known = e instanceof Unread;
+        if ((known && !e.retry) || left <= 0) throw known ? e : new Unread(`no answer, ${e.cause?.code ?? e.name}`);
+        await new Promise((done) => { setTimeout(done, limits.waitMs); });
+      }
+    }
+  }
+
+  async get(path, limit = this.budget.limits.jsonBytes) {
+    return (await this.request(new URL(path, this.base).href, { limit }))?.bytes ?? null;
+  }
+
+  // The last bytes of an object and its size. whole says that the bytes are the complete object.
+  async tail(path, count) {
+    const answer = await this.request(new URL(path, this.base).href, {
+      headers: { range: `bytes=-${count}` }, limit: this.budget.limits.dataBytes,
+    });
+    if (answer === null) return null;
+    if (answer.status !== 206) {
+      this.ignoresRange = true;
+      return { bytes: answer.bytes, size: answer.bytes.length, whole: true };
+    }
+    const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(answer.headers.get('content-range') ?? '');
+    const size = range ? Number(range[3]) : undefined;
+    return { bytes: answer.bytes, size, whole: size === answer.bytes.length };
+  }
+}
