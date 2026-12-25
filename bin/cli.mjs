@@ -13,6 +13,8 @@ The target is a store, a Thing folder, or its catalog.json or collection.json.
   --output <file>      write the JSON report to a file too
   --all                print every finding, not three of each rule
   --max-files <n>      check only the newest n files of each Thing
+  --severity <r=s>     give a rule another severity, such as OST-FIL-001=warning,
+                       can be given again. A rule cannot be switched off
   --no-list            do not ask the store for a listing
   --allow-host <host>  also follow a redirect to this host, can be given again
   --concurrency <n>    reads at the same time, 8 by default
@@ -34,7 +36,7 @@ const main = async () => {
       allowPositionals: true,
       options: {
         mode: { type: 'string' }, json: { type: 'boolean' }, output: { type: 'string' }, all: { type: 'boolean' },
-        'max-files': { type: 'string' }, 'no-list': { type: 'boolean' }, 'allow-host': { type: 'string', multiple: true },
+        'max-files': { type: 'string' }, 'no-list': { type: 'boolean' }, severity: { type: 'string', multiple: true }, 'allow-host': { type: 'string', multiple: true },
         concurrency: { type: 'string' }, timeout: { type: 'string' }, 'max-seconds': { type: 'string' }, 'max-bytes': { type: 'string' },
         rules: { type: 'boolean' }, version: { type: 'boolean' }, help: { type: 'boolean' },
       },
@@ -51,11 +53,19 @@ const main = async () => {
     if (!/^[1-9][0-9]{0,12}$/.test(values[name])) throw new EntryError(`--${name} is a whole number above 0`);
     return Number(values[name]) * factor;
   };
+  const severity = {};
+  for (const given of values.severity ?? []) {
+    const [, id, level] = /^([^=]+)=([^=]+)$/.exec(given) ?? [];
+    if (!id) throw new EntryError('--severity takes a rule and a severity, such as OST-FIL-001=warning');
+    if (Object.hasOwn(severity, id)) throw new EntryError(`--severity names ${id} twice`);
+    severity[id] = level;
+  }
   const limits = {
     concurrency: number('concurrency'), requestMs: number('timeout', 1000), totalMs: number('max-seconds', 1000), totalBytes: number('max-bytes'),
   };
   const report = await validate(positionals[0], {
     mode: values.mode,
+    severity,
     list: !values['no-list'],
     maxFiles: number('max-files'),
     allowHosts: values['allow-host'],

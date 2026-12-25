@@ -30,6 +30,7 @@ A command and a library that check an OpenSensor store. Read [README.md](README.
 - `src/core/` imports nothing of Node.
 - Everything in a store is hostile. Text goes through `clean`, links are never followed freely, and reads have a limit.
 - Never report a store as bad because a read failed. That is `OST-CRL-001` and the result `incomplete`.
+- A caller can change a severity but never switch a rule off, and the report always names the change.
 - The tool never writes to a store.
 - The spec moves with `npm run vendor -- --commit <40 hex>`. opensensor-registry pins the same commit in its own
   `spec.json`, so move both together. Never use the schemas published on github.io for the profile.

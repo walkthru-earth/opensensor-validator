@@ -9,6 +9,8 @@ answers an anonymous S3 listing.
 PROFILE.md is the profile of [stac-opensensor](https://github.com/walkthru-earth/stac-opensensor) at the commit in
 `spec.json`. A firmware source is a file of opensensor-space-firmware.
 
+The severity is the default. A caller can change it for a run, and the report then says so.
+
 An error is a MUST of its source that does not hold. A warning needs a person to look. An info is a fact to know.
 `CRL-001` and `CRL-002` say that the tool could not see everything. On their own they give the result `incomplete`.
 

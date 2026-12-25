@@ -33,7 +33,8 @@ The target is a store, one Thing folder, or its `catalog.json` or `collection.js
 [RULES.md](RULES.md) has every rule, its mode and its source. `--help` has every option.
 
 Board files are small, about 7 to 14 kB, and more than half of that is the footer. So header mode saves only about a
-third of the bytes on such a store. It saves much more on larger files. Deep mode is a good choice for a small store.
+third of the bytes on such a store. It saves much more on larger files. Use deep mode for a daily check, and header mode with `--max-files` for a quick look, such as in a
+pull request.
 
 ## Exit code and report
 
@@ -47,6 +48,17 @@ A fault wins over a failed read, so a run with both gives 1. `complete` in the r
 
 `--json` prints the report and `--output <file>` writes it. Its schema is
 [schema/report.schema.json](schema/report.schema.json).
+
+## Change a severity
+
+A caller can give a rule another severity, up or down. No rule can be switched off, so its findings stay in the report.
+
+```bash
+node bin/cli.mjs --severity OST-FIL-001=warning path/to/store
+```
+
+`severity_changes` in the report names each changed rule with its default, also when it has no finding.
+`OST-CRL-001` and `OST-CRL-002` cannot change, since they say that the run is not complete.
 
 ## How it finds the files
 
@@ -88,7 +100,9 @@ A fault wins over a failed read, so a run with both gives 1. `complete` in the r
 ```js
 import { exitCodeOf, validate } from 'opensensor-validator';
 
-const report = await validate('https://example.org/store/thing=<uuid>/collection.json', { mode: 'header', maxFiles: 96 });
+const report = await validate('https://example.org/store/thing=<uuid>/collection.json', {
+  mode: 'header', maxFiles: 96, severity: { 'OST-FIL-001': 'warning' },
+});
 const faults = report.findings.filter((f) => f.severity === 'error');
 ```
 

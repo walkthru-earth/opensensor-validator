@@ -8,6 +8,21 @@ export const clean = (value) => {
   const text = String(value).replace(UNSAFE, ' ');
   return text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)} ...` : text;
 };
+// Reads the severity option, { 'OST-FIL-001': 'warning' }. A rule can go up or down, and never off.
+// The two rules of an incomplete run stay as they are, since a change of them could hide that something was not read.
+export const severitiesOf = (option = {}) => {
+  if (option === null || typeof option !== 'object' || Array.isArray(option)) throw new Error('severity is an object of rule ids');
+  const changes = new Map();
+  for (const [id, severity] of Object.entries(option)) {
+    const rule = RULES.get(id);
+    if (!rule) throw new Error(`${clean(id)} is not a rule`);
+    if (!SEVERITIES.includes(severity)) throw new Error(`the severity of ${id} is one of ${SEVERITIES.join(', ')}`);
+    if (INCOMPLETE.has(id)) throw new Error(`the severity of ${id} cannot change`);
+    if (severity !== rule.severity) changes.set(id, severity);
+  }
+  return changes;
+};
+
 const plain = (value) => {
   if (value === undefined) return undefined;
   if (typeof value === 'number' && Number.isFinite(value)) return value;
@@ -20,6 +35,11 @@ export class Report {
 
   #seen = new Set();
 
+  #severities;
+
+  // severities maps a rule id to the severity the caller gave it, checked by severitiesOf.
+  constructor(severities = new Map()) { this.#severities = severities; }
+
   counts = { things: 0, catalogs: 0, items: 0, data_files: 0, rows: 0 };
 
   // One finding per rule and path. The first one stays, so deep mode does not repeat what header mode said.
@@ -31,7 +51,7 @@ export class Report {
     this.#seen.add(key);
     this.#findings.push({
       rule: rule.id,
-      severity: rule.severity,
+      severity: this.#severities.get(rule.id) ?? rule.severity,
       path: clean(path),
       message: clean(message),
       ...(expected === undefined ? {} : { expected: plain(expected) }),
@@ -53,6 +73,9 @@ export class Report {
       ...facts,
       result: faults ? 'fail' : complete ? 'pass' : 'incomplete',
       complete,
+      // Every change of the caller, also of a rule with no finding, so a reader sees what the result rests on.
+      severity_changes: Object.fromEntries([...this.#severities].sort(([a], [b]) => text(a, b))
+        .map(([id, used]) => [id, { default: RULES.get(id).severity, used }])),
       counts: this.counts,
       summary: { error: count('error'), warning: count('warning'), info: count('info'), by_rule: byRule },
       findings,
@@ -66,9 +89,10 @@ const size = (bytes) => (bytes < 1e4 ? `${bytes} bytes` : bytes < 1e6 ? `${(byte
 export const textOf = (report, { all = false, examples = 3 } = {}) => {
   const lines = [];
   for (const [rule, total] of Object.entries(report.summary.by_rule)) {
-    const { severity, title } = RULES.get(rule);
-    lines.push(`${severity} ${rule} ${title}. ${total} ${total === 1 ? 'finding' : 'findings'}`);
     const mine = report.findings.filter((f) => f.rule === rule);
+    const { title } = RULES.get(rule);
+    const change = report.severity_changes[rule];
+    lines.push(`${mine[0].severity}${change ? ` (${change.default} by default)` : ''} ${rule} ${title}. ${total} ${total === 1 ? 'finding' : 'findings'}`);
     for (const f of all ? mine : mine.slice(0, examples)) {
       lines.push(`  ${f.path}`);
       lines.push(`    ${f.message}`);
@@ -83,6 +107,8 @@ export const textOf = (report, { all = false, examples = 3 } = {}) => {
   lines.push(`mode ${report.mode}, ${counts.things} Things, ${counts.catalogs} Catalogs, ${counts.items} File Items, `
     + `${counts.data_files} data files, ${counts.rows} rows`);
   lines.push(`${transfer.requests} reads, ${size(transfer.bytes)}, ${(report.duration_ms / 1000).toFixed(1)} s`);
+  const changes = Object.entries(report.severity_changes).map(([id, { default: old, used }]) => `${id} from ${old} to ${used}`);
+  if (changes.length > 0) lines.push(`severity changed by the caller, ${changes.join(', ')}`);
   lines.push(`${report.result.toUpperCase()}, ${summary.error} errors, ${summary.warning} warnings, ${summary.info} infos`);
   return `${lines.join('\n')}\n`;
 };

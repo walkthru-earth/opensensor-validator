@@ -7,9 +7,9 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
-import { textOf, validate } from '../src/index.mjs';
+import { EntryError, textOf, validate } from '../src/index.mjs';
 import { rulesText } from '../scripts/rules.mjs';
-import { Copy, FILE, FIXTURE } from './store.mjs';
+import { Copy, EPAPER, FILE, FIXTURE } from './store.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const text = (path) => readFileSync(join(root, path), 'utf8');
@@ -40,6 +40,39 @@ test('exit code 2 for a wrong call and an incomplete run', () => {
   for (const args of [[], ['--mode', 'fast', FIXTURE], ['--nothing', FIXTURE], ['--max-files', '0', FIXTURE], ['/no/such/folder'], ['http://example.org/'], ['--max-bytes', '1000', FIXTURE]]) {
     assert.equal(cli(...args).status, 2, args.join(' '));
   }
+});
+
+test('a caller can lower a rule, and the report and the text say so', (t) => {
+  const store = new Copy(t);
+  store.remove(`${EPAPER}/thumbnail.png`);
+  assert.equal(cli(store.root).status, 1);
+  const run = cli('--json', '--severity', 'OST-FIL-001=warning', '--severity', 'OST-LNK-002=info', store.root);
+  assert.equal(run.status, 0, run.stderr);
+  const report = JSON.parse(run.stdout);
+  assert.ok(checkReport(report), ajv.errorsText(checkReport.errors));
+  assert.deepEqual(report.severity_changes, {
+    'OST-FIL-001': { default: 'error', used: 'warning' }, 'OST-LNK-002': { default: 'error', used: 'info' },
+  });
+  assert.equal(report.findings.find((f) => f.rule === 'OST-FIL-001').severity, 'warning');
+  assert.equal(report.summary.by_rule['OST-FIL-001'], 1);
+  const shown = cli('--severity', 'OST-FIL-001=warning', store.root).stdout;
+  assert.match(shown, /^warning \(error by default\) OST-FIL-001 /m);
+  assert.match(shown, /severity changed by the caller, OST-FIL-001 from error to warning/);
+});
+
+test('a caller can raise a rule, and the default severities leave no trace', async () => {
+  const raised = await validate(FIXTURE, { severity: { 'OST-COL-006': 'error' } });
+  assert.equal(raised.result, 'fail');
+  const same = await validate(FIXTURE, { severity: { 'OST-COL-006': 'warning' } });
+  assert.deepEqual([same.result, same.severity_changes], ['pass', {}]);
+});
+
+test('no rule can be switched off, and an incomplete run cannot be hidden', async () => {
+  for (const severity of [{ 'OST-FIL-001': 'off' }, { 'OST-FIL-001': false }, { 'OST-FIL-999': 'info' }, { constructor: 'info' }, { 'OST-CRL-001': 'info' }, { 'OST-CRL-002': 'info' }, ['info'], null, 'info']) {
+    await assert.rejects(validate(FIXTURE, { severity }), EntryError, JSON.stringify(severity));
+  }
+  for (const given of ['OST-FIL-001', 'OST-FIL-001=off', 'OST-FIL-001=']) assert.equal(cli('--severity', given, FIXTURE).status, 2, given);
+  assert.equal(cli('--severity', 'OST-FIL-001=info', '--severity', 'OST-FIL-001=error', FIXTURE).status, 2);
 });
 
 test('control characters of a store never reach the output', async (t) => {

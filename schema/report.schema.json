@@ -3,7 +3,7 @@
   "title": "Validator report",
   "description": "What --json prints and validate() returns. New members can be added. A member of this list keeps its meaning within one major version.",
   "type": "object",
-  "required": ["tool", "spec", "target", "mode", "listing", "started", "duration_ms", "transfer", "result", "complete", "counts", "summary", "findings"],
+  "required": ["tool", "spec", "target", "mode", "listing", "started", "duration_ms", "transfer", "result", "complete", "severity_changes", "counts", "summary", "findings"],
   "additionalProperties": false,
   "definitions": {
     "count": { "type": "integer", "minimum": 0 },
@@ -38,6 +38,17 @@
       "enum": ["pass", "fail", "incomplete"]
     },
     "complete": { "description": "False when a read failed or a limit stopped the run.", "type": "boolean" },
+    "severity_changes": {
+      "description": "The rules whose severity the caller changed for this run, also those with no finding. Empty for a run with the default severities.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/definitions/rule" },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["default", "used"],
+        "additionalProperties": false,
+        "properties": { "default": { "$ref": "#/definitions/severity" }, "used": { "$ref": "#/definitions/severity" } }
+      }
+    },
     "counts": {
       "type": "object",
       "required": ["things", "catalogs", "items", "data_files", "rows"],

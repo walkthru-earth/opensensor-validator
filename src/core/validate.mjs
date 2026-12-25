@@ -2,7 +2,7 @@
 import pkg from '../../package.json' with { type: 'json' };
 import { Budget, HttpStore, LIMITS, Stopped, Unread, isPublicHttps } from './http.mjs';
 import { listThings } from './listing.mjs';
-import { Report } from './report.mjs';
+import { Report, severitiesOf } from './report.mjs';
 import { MODES } from './rules.mjs';
 import { attempt, checkMarkdown, checkThing, readDocument } from './thing.mjs';
 
@@ -18,7 +18,7 @@ const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const THING_URL = new RegExp(`/thing=(${UUID})/collection\\.json$`);
 const THING_FOLDER = new RegExp(`^thing=(${UUID})$`);
 
-const checkOptions = ({ mode = 'header', list = true, maxFiles, allowHosts = [], limits = {} }) => {
+const checkOptions = ({ mode = 'header', list = true, maxFiles, allowHosts = [], limits = {}, severity }) => {
   if (!MODES.includes(mode)) throw new EntryError(`mode is one of ${MODES.join(', ')}`);
   if (maxFiles !== undefined && !(Number.isInteger(maxFiles) && maxFiles > 0)) throw new EntryError('max files is a whole number above 0');
   for (const [name, value] of Object.entries(limits)) {
@@ -27,7 +27,13 @@ const checkOptions = ({ mode = 'header', list = true, maxFiles, allowHosts = [],
   }
   for (const host of allowHosts) if (!isPublicHttps(`https://${host}/`) || new URL(`https://${host}/`).host !== host) throw new EntryError(`${host} is not a public host name`);
   const all = { ...LIMITS, ...limits };
-  return { mode, list, maxFiles, allowHosts, limits: all, concurrency: all.concurrency };
+  let severities;
+  try {
+    severities = severitiesOf(severity);
+  } catch (e) {
+    throw new EntryError(e.message);
+  }
+  return { mode, list, maxFiles, allowHosts, severities, limits: all, concurrency: all.concurrency };
 };
 
 const checkRoot = async (run, store) => {
@@ -96,7 +102,7 @@ const checkRoot = async (run, store) => {
 
 // Checks what a store holds. entry is catalog.json or collection.json, or undefined to try both.
 const checkStore = async (store, spec, given, { target, entry, folder, origins, budget }) => {
-  const report = new Report();
+  const report = new Report(given.severities);
   const started = Date.now();
   const run = { report, spec, options: given, origins, places: [], names: new RegExp(`^${spec.canonical.FILE_NAME}\\.(?:parquet|json)$`) };
   try {
