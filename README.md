@@ -10,12 +10,13 @@ file for each 15 minutes and one STAC File Item beside each file. The rules come
 The idea and the shape follow [rashid](https://github.com/portolan-sdi/rashid), the validator for Portolan catalogs.
 This tool does not check all that rashid checks. Run rashid too when you want the full Portolan rules.
 
-The name is a working name. It is in `package.json`, and in the titles of the documents.
+The name is a working name. It is in `package.json`, and in the titles of the documents. A caller
+imports it by this name, so a new name is a change for each caller too.
 
 ## Run it
 
 It needs Node 22 or newer and nothing else. There is no service, no account and no key.
-The tests run on Node 22 and 24 for every pull request.
+The tests run on Node 22, 24 and 26 for every pull request and every push to main.
 
 ```bash
 npm ci --ignore-scripts
@@ -124,6 +125,8 @@ say that the run is not complete.
   or an object of more than 10,000 entries or a text of more than 10,000 characters, one with more than 1000 columns, or a
   Collection whose extent starts more than 9999 years before `updated`. Like every limit of one file they give
   `OST-CRL-008`.
+- The profile sets no longest `description`. So a valid one of more than 10,000 characters makes the run `incomplete`. Keep
+  a description shorter than that.
 - A very large document is reported with the first fault of each schema and not with every one.
 - A document that is not JSON is reported with a position and never with its text.
 - Text of a store is cleaned of control characters before it is printed.
@@ -160,34 +163,139 @@ To have such a file read, write it with LZ4_RAW or no compression, and with data
 - In header mode, anything about the rows. One changed byte in a data page passes there.
 - That the thumbnail shows the right map. Only its presence is checked.
 
-## Use it from code
+## Use from another repo
+
+There is no npm release. Install it from GitHub by the full commit.
+
+```json
+"dependencies": {
+  "opensensor-validator": "github:walkthru-earth/opensensor-validator#<40 hex>"
+}
+```
+
+Commit the lock file and install with `npm ci --ignore-scripts`. The lock file records the full commit. In our test with
+a local git address, npm 11 wrote no `integrity` for this package, so the commit is what fixes its content. The package
+has no install script. It holds the code, the command and the vendored schemas, and no test or fixture.
+
+### The library
 
 ```js
-import { exitCodeOf, validate } from 'opensensor-validator';
+import { EntryError, validate } from 'opensensor-validator';
 
-const report = await validate('https://example.org/store/thing=<uuid>/collection.json', {
-  mode: 'header', maxFiles: 96, severity: { 'OST-FIL-001': 'warning' },
-});
-const faults = report.findings.filter((f) => f.severity === 'error');
+try {
+  const report = await validate('https://example.org/store/thing=<uuid>/collection.json', {
+    mode: 'header', maxFiles: 96, limits: { totalMs: 60_000, totalBytes: 64 * 1024 * 1024 },
+  });
+  const passed = report.result === 'pass' && report.complete;
+  console.log(passed, report.partial, report.summary.by_rule);
+} catch (e) {
+  if (!(e instanceof EntryError)) throw e;
+  console.log(`there is no report, ${e.message}`);
+}
 ```
+
+The target can also be a local folder, `validate('path/to/store')`.
+
+| Name | What |
+| --- | --- |
+| `validate(target, options)` | Checks a store, and gives a promise of the report |
+| `exitCodeOf(report)` | The exit code of the command for a report, 0, 1 or 2 |
+| `textOf(report, { all })` | The report as the text that the command prints |
+| `EntryError` | What `validate` throws when a wrong call or a target that cannot be read leaves no report |
+| `RULES` | A `Map` from a rule id to its `title`, `severity`, `mode` and `source` |
+| `LIMITS` | The limits and their defaults |
+| `MODES` | The names of the modes, from the one that reads least to the one that reads most |
+| `TOOL` | The `name` and `version` of this tool, as in the report |
+| `opensensor-validator/report.schema.json` | The schema of the report |
+| `opensensor-validator/spec.json` | The pins of stac-opensensor and of the STAC schemas |
+| `opensensor-validator/package.json` | The version |
+
+This table is the whole contract. No other file of the package can be imported by the package name.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `mode` | `'header'` | `'json'`, `'header'` or `'deep'` |
 | `list` | `true` | Ask a web store for a listing |
-| `maxFiles` | all | Only the newest files of each Thing, and then `partial` is true |
+| `maxFiles` | all | Only the newest files of each Thing. `partial` is true when that leaves a file out |
 | `severity` | `{}` | Another severity by rule id |
 | `allowHosts` | `[]` | Hosts that a redirect may lead to |
-| `limits` | `LIMITS` | Any of the limits that `LIMITS` names |
+| `limits` | `LIMITS` | Any of the limits that `LIMITS` names, such as `totalMs`, `requestMs`, `totalBytes` and `concurrency` |
 | `signal` | none | An `AbortSignal`. When it fires, `validate` rejects with its reason |
 | `fetcher` | `fetch` | A function that is called as `fetcher(url, { redirect, credentials, signal, headers })` and gives a `Response` |
 
 Use `fetcher` for a proxy, a cache or a test. It gets only addresses that passed the rules on hosts. It must not follow a
 redirect itself, since the tool would then not see the new host.
 
-`validate` throws `EntryError` when the target cannot be read at all. An option with an unknown name throws it too. `src/core/` imports nothing of Node, so a web page
-can use it later. The page must give it the vendored spec files, since those read their JSON with `node:fs`. That page
-is not built and the code has not run in a browser.
+A wrong target or option, or an option with an unknown name, throws `EntryError`. The limits on time and
+`signal` cannot stop work that does not wait for a read. So a caller with many stores should run each check in a process
+of its own that it can stop.
+
+### The command in a workflow
+
+```yaml
+- run: npm ci --ignore-scripts
+- name: Check the store
+  timeout-minutes: 10
+  env:
+    STORE: https://example.org/store/
+  run: npx --no -- opensensor-validator --mode deep --output report.json "${STORE}"
+```
+
+`--no` stops npx from fetching a package that is not installed. The step fails with exit code 1 for a `fail`, and with 2 for
+an `incomplete`, a wrong call or a target that cannot be read. See [Exit code and report](#exit-code-and-report).
+
+Exit code 1 alone does not prove a `fail`, since npx also gives 1 when the package is not installed. So read `result` from
+`report.json`. When that file is missing or cannot be read there is no result, which is neither a pass nor a fail of the store.
+
+### Read a report
+
+Look at `result`, `complete` and `partial` together.
+
+| `result` | `complete` | `partial` | What this tool knows |
+| --- | --- | --- | --- |
+| `pass` | `true` | `false` | No rule with severity error found a fault in what the mode reads |
+| `pass` | `true` | `true` | The same for the newest files. The data of the older ones was not checked |
+| `fail` | `true` or `false` | either | At least one rule with severity error found a fault. With `complete` false there can be more |
+| `incomplete` | `false` | either | Something was not checked. No fault with severity error was found in the rest, and `summary.error` can still be above 0 |
+
+**`incomplete` is never a pass and must never be read as fine.** The owner of a store can turn a `fail` into an
+`incomplete` with one text or list that is over a limit, since the tool then leaves that document out.
+
+Do not judge by `summary.error` or by the severity of the findings. Both also count the rules that say the run is not
+complete. A data file that could not be read gives `OST-CRL-001` with severity error, which proves no fault of the store.
+A limit gives `OST-CRL-008` with severity warning, so an `incomplete` run can also have no error at all.
+
+A `pass` or a `fail` rests on the severities of the run. A caller who lowers a rule can get a `pass` for a store that
+fails by default. `severity_changes` lists each change, and it is empty for a run with the default severities.
+
+When a store gives no listing, a file that no Catalog links stays unseen, also with a `pass`. The info
+`OST-CRL-004` says so.
+
+Another run can help after `OST-CRL-001` or `OST-CRL-002`. The other reasons for `incomplete` mostly stay until the store
+changes.
+
+This tool does not know what a registry asks of a store. The caller decides what to list, hold or refuse. Only a `pass`
+is a reason to list a Thing, and with `partial` it speaks of the newest files only. A `fail` names a broken rule. An
+`incomplete` proves nothing in either direction.
+
+### The same spec on both sides
+
+The commit of stac-opensensor in our `spec.json` must be the one the caller pins. If not, the two check against different
+rules. A caller can compare them in a test.
+
+```js
+import spec from 'opensensor-validator/spec.json' with { type: 'json' };
+
+if (spec.commit !== ownPin.commit) throw new Error('the validator has another stac-opensensor commit');
+```
+
+`report.spec.commit` has the same commit.
+
+### In a browser
+
+`src/core/` imports nothing of Node, so a web page can use it later. `exports` does not offer it yet. The
+page must give it the vendored spec files, since those read their JSON with `node:fs`. That page is not built and the
+code has not run in a browser.
 
 ## Licence
 

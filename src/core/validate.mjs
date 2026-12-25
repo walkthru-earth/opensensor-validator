@@ -18,7 +18,11 @@ const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const THING_URL = new RegExp(`/thing=(${UUID})/collection\\.json$`);
 const THING_FOLDER = new RegExp(`^thing=(${UUID})$`);
 
-const checkOptions = ({ mode = 'header', list = true, maxFiles, allowHosts = [], limits = {}, severity, signal, fetcher, ...others }) => {
+const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const checkOptions = (options) => {
+  if (!isObject(options)) throw new EntryError('options is an object');
+  const { mode = 'header', list = true, maxFiles, allowHosts = [], limits = {}, severity, signal, fetcher, ...others } = options;
   // A typing error in an option must not turn a check off without a word.
   const unknown = Object.keys(others);
   if (unknown.length > 0) throw new EntryError(`${unknown.map((name) => show(name)).join(', ')} is not an option`);
@@ -28,6 +32,7 @@ const checkOptions = ({ mode = 'header', list = true, maxFiles, allowHosts = [],
   if (fetcher !== undefined && typeof fetcher !== 'function') throw new EntryError('fetcher is a function with the shape of fetch');
   if (!MODES.includes(mode)) throw new EntryError(`mode is one of ${MODES.join(', ')}`);
   if (maxFiles !== undefined && !(Number.isInteger(maxFiles) && maxFiles > 0)) throw new EntryError('max files is a whole number above 0');
+  if (!isObject(limits)) throw new EntryError('limits is an object of numbers');
   for (const [name, value] of Object.entries(limits)) {
     if (!Object.hasOwn(LIMITS, name)) throw new EntryError(`${name} is not a limit`);
     if (!(Number.isInteger(value) && value > 0)) throw new EntryError(`${name} is a whole number above 0`);
@@ -154,6 +159,11 @@ export const validateUrl = async (target, spec, options = {}) => {
   const url = new URL(target);
   if (url.search || url.hash) throw new EntryError('the URL has a query or a fragment');
   const [base, entry] = split(url.href);
+  try {
+    decodeURIComponent(base);
+  } catch {
+    throw new EntryError(`${target} has a percent sign that is not an escape`);
+  }
   const budget = new Budget(given.limits, given.signal);
   const origins = new Set([url.origin, ...given.allowHosts.map((host) => `https://${host}`)]);
   const store = new HttpStore(base, { budget, origins, ...(options.fetcher ? { fetcher: options.fetcher } : {}) });
