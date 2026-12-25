@@ -5,7 +5,7 @@
   "private": true,
   "type": "module",
   "license": "CC-BY-4.0",
-  "engines": { "node": ">=24" },
+  "engines": { "node": ">=22" },
   "bin": { "opensensor-validator": "bin/cli.mjs" },
   "exports": {
     ".": "./src/index.mjs",
