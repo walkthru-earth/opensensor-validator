@@ -17,8 +17,6 @@
   },
   "exports": {
     ".": "./src/index.mjs",
-    "./core": "./src/core/validate.mjs",
-    "./rules": "./src/core/rules.mjs",
     "./report.schema.json": "./schema/report.schema.json",
     "./spec.json": "./spec.json",
     "./package.json": "./package.json"

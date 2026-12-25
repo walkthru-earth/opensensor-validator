@@ -204,11 +204,13 @@ The target can also be a local folder, `validate('path/to/store')`.
 | `EntryError` | What `validate` throws when a wrong call or a target that cannot be read leaves no report |
 | `RULES` | A `Map` from a rule id to its `title`, `severity`, `mode` and `source` |
 | `LIMITS` | The limits and their defaults |
+| `MODES` | The names of the modes, from the one that reads least to the one that reads most |
+| `TOOL` | The `name` and `version` of this tool, as in the report |
 | `opensensor-validator/report.schema.json` | The schema of the report |
 | `opensensor-validator/spec.json` | The pins of stac-opensensor and of the STAC schemas |
 | `opensensor-validator/package.json` | The version |
 
-What is not in this table is internal and can change at any time.
+This table is the whole contract. No other file of the package can be imported by the package name.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -224,8 +226,9 @@ What is not in this table is internal and can change at any time.
 Use `fetcher` for a proxy, a cache or a test. It gets only addresses that passed the rules on hosts. It must not follow a
 redirect itself, since the tool would then not see the new host.
 
-An option with an unknown name throws `EntryError`. The limits on time and `signal` cannot stop work that does not wait for
-a read. So a caller with many stores should run each check in a process of its own that it can stop.
+A wrong target or option, or an option with an unknown name, throws `EntryError`. The limits on time and
+`signal` cannot stop work that does not wait for a read. So a caller with many stores should run each check in a process
+of its own that it can stop.
 
 ### The command in a workflow
 
@@ -241,28 +244,39 @@ a read. So a caller with many stores should run each check in a process of its o
 `--no` stops npx from fetching a package that is not installed. The step fails with exit code 1 for a `fail`, and with 2 for
 an `incomplete`, a wrong call or a target that cannot be read. See [Exit code and report](#exit-code-and-report).
 
+Exit code 1 alone does not prove a `fail`, since npx also gives 1 when the package is not installed. So read `result` from
+`report.json`. When that file is missing or cannot be read there is no result, which is neither a pass nor a fail of the store.
+
 ### Read a report
 
 Look at `result`, `complete` and `partial` together.
 
 | `result` | `complete` | `partial` | What this tool knows |
 | --- | --- | --- | --- |
-| `pass` | `true` | `false` | No error in what the mode reads |
-| `pass` | `true` | `true` | No error in the newest files. The older ones were not checked |
-| `fail` | `true` or `false` | either | At least one error. With `complete` false there can be more |
-| `incomplete` | `false` | either | No error was found, but something was not checked |
+| `pass` | `true` | `false` | No rule with severity error found a fault in what the mode reads |
+| `pass` | `true` | `true` | The same for the newest files. The data of the older ones was not checked |
+| `fail` | `true` or `false` | either | At least one rule with severity error found a fault. With `complete` false there can be more |
+| `incomplete` | `false` | either | Something was not checked. No fault with severity error was found in the rest, and `summary.error` can still be above 0 |
 
 **`incomplete` is never a pass and must never be read as fine.** The owner of a store can turn a `fail` into an
-`incomplete` with one text or list that is over a limit, since the tool then leaves that document out. Do not judge by the
-severity of the findings or by `summary.error` alone. `OST-CRL-008` has the severity warning, so an `incomplete` run can
-have no error at all.
+`incomplete` with one text or list that is over a limit, since the tool then leaves that document out.
+
+Do not judge by `summary.error` or by the severity of the findings. Both also count the rules that say the run is not
+complete. A data file that could not be read gives `OST-CRL-001` with severity error, which proves no fault of the store.
+A limit gives `OST-CRL-008` with severity warning, so an `incomplete` run can also have no error at all.
+
+A `pass` or a `fail` rests on the severities of the run. A caller who lowers a rule can get a `pass` for a store that
+fails by default. `severity_changes` lists each change, and it is empty for a run with the default severities.
+
+When a store gives no listing, a file that no Catalog links stays unseen, also with a `pass`. The info
+`OST-CRL-004` says so.
 
 Another run can help after `OST-CRL-001` or `OST-CRL-002`. The other reasons for `incomplete` mostly stay until the store
 changes.
 
 This tool does not know what a registry asks of a store. The caller decides what to list, hold or refuse. Only a `pass`
-is a reason to list a Thing, and with `partial` it speaks of the newest files only. A `fail` names a broken rule, and an `incomplete` proves
-nothing in either direction.
+is a reason to list a Thing, and with `partial` it speaks of the newest files only. A `fail` names a broken rule. An
+`incomplete` proves nothing in either direction.
 
 ### The same spec on both sides
 
@@ -279,8 +293,9 @@ if (spec.commit !== ownPin.commit) throw new Error('the validator has another st
 
 ### In a browser
 
-`src/core/` imports nothing of Node, so a web page can use it later. The page must give it the vendored spec files, since
-those read their JSON with `node:fs`. That page is not built and the code has not run in a browser.
+`src/core/` imports nothing of Node, so a web page can use it later. `exports` does not offer it yet. The
+page must give it the vendored spec files, since those read their JSON with `node:fs`. That page is not built and the
+code has not run in a browser.
 
 ## Licence
 

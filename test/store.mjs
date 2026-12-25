@@ -8,7 +8,7 @@ import { parquetMetadata } from 'hyparquet';
 import { ByteWriter, parquetWrite } from 'hyparquet-writer';
 import { writeMetadata } from 'hyparquet-writer/src/metadata.js';
 import { pointOf, readRows } from '../src/core/parquet.mjs';
-import { loadSpec } from '../src/index.mjs';
+import { loadSpec } from '../src/node/spec.mjs';
 
 export const FIXTURE = fileURLToPath(new URL('fixtures/store/', import.meta.url));
 export const EPAPER = 'thing=c89980f8-6bf1-4f99-b7ac-3ba7d46b85b0';

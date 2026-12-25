@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { EntryError, RULES, TOOL, exitCodeOf, loadSpec, textOf, validate } from '../src/index.mjs';
+import { EntryError, RULES, TOOL, exitCodeOf, textOf, validate } from '../src/index.mjs';
+import { loadSpec } from '../src/node/spec.mjs';
 
 const usage = `usage: ${TOOL.name} [options] <folder or https URL>
 

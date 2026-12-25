@@ -42,6 +42,22 @@ test('exit code 2 for a wrong call and an incomplete run', () => {
   }
 });
 
+const wrongCalls = {
+  'no target': [undefined],
+  'a target that is null': [null],
+  'an empty target': [''],
+  'a target that is not text': [{}],
+  'a folder name that no system takes': ['a\0b'],
+  'an address with a broken escape': ['https://example.org/%zz/store/'],
+  'options that are null': [FIXTURE, null],
+  'options that are a list': [FIXTURE, []],
+  'limits that are null': [FIXTURE, { limits: null }],
+  'limits that are a list': [FIXTURE, { limits: [] }],
+};
+for (const [name, args] of Object.entries(wrongCalls)) {
+  test(`a wrong call throws EntryError, ${name}`, () => assert.rejects(validate(...args), EntryError));
+}
+
 test('a caller can lower a rule, and the report and the text say so', (t) => {
   const store = new Copy(t);
   store.remove(`${EPAPER}/thumbnail.png`);

@@ -29,8 +29,12 @@ test('an install from a commit runs no script', () => {
   assert.deepEqual(Object.keys(pkg.scripts).filter((name) => names.includes(name)), []);
 });
 
-test('the names of the public API are there', () => {
-  for (const name of ['validate', 'exitCodeOf', 'textOf']) assert.equal(typeof library[name], 'function', name);
+// opensensor-registry relies on these two lists. A change here is a change there, and in README.md.
+test('the public API is exactly the one the README lists', () => {
+  assert.deepEqual(Object.keys(pkg.exports).sort(), ['.', './package.json', './report.schema.json', './spec.json']);
+  assert.deepEqual(Object.keys(library).sort(), ['EntryError', 'LIMITS', 'MODES', 'RULES', 'TOOL', 'exitCodeOf', 'textOf', 'validate']);
+  const readme = readFileSync(join(root, 'README.md'), 'utf8');
+  for (const name of Object.keys(library)) assert.match(readme, new RegExp(`^\\| \`${name}[\`(]`, 'm'), name);
   assert.ok(library.EntryError.prototype instanceof Error);
   assert.ok(library.RULES.get('OST-CRL-001').title);
   assert.ok(library.LIMITS.totalMs > 0);

@@ -46,6 +46,7 @@ A command and a library that check an OpenSensor store. Read [README.md](README.
   its input needs a limit on the input.
 - A new option is documented in README.md. An unknown one is refused.
 - The public API in `src/index.mjs` and the `exports` map are a contract with opensensor-registry. Change them together.
+  They hold only what README.md documents, and `test/package.test.mjs` pins both lists.
 - A caller can change a severity but never switch a rule off, and the report always names the change.
 - The tool never writes to a store.
 - The spec moves with `npm run vendor -- --commit <40 hex>`. opensensor-registry pins the same commit in its own
