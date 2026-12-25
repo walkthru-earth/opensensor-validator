@@ -1,5 +1,5 @@
 // The anonymous S3 listing of a store. The Collection itself declares where it is, in partition:glob and storage:schemes.
-import { Stopped, Unread } from './http.mjs';
+import { NoListing, Stopped, Unread } from './http.mjs';
 
 const ENTITY = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 const unescape = (text) => text.replace(/&(?:#(\d+)|#x([0-9a-f]+)|(amp|lt|gt|quot|apos));/gi, (all, dec, hex, name) => {
@@ -7,19 +7,38 @@ const unescape = (text) => text.replace(/&(?:#(\d+)|#x([0-9a-f]+)|(amp|lt|gt|quo
   const code = dec ? Number(dec) : parseInt(hex, 16);
   return code <= 0x10ffff ? String.fromCodePoint(code) : all;
 });
+// Every element of one name, by indexOf, so the time grows with the length of the page only.
+const blocks = (xml, name) => {
+  const [open, close] = [`<${name}>`, `</${name}>`];
+  const found = [];
+  for (let at = xml.indexOf(open); at >= 0; at = xml.indexOf(open, at)) {
+    const end = xml.indexOf(close, at);
+    if (end < 0) throw new Unread(`the listing is cut inside ${name}`);
+    found.push(xml.slice(at + open.length, end));
+    at = end + close.length;
+  }
+  return found;
+};
 const field = (xml, name) => {
-  const match = new RegExp(`<${name}>([^<]*)</${name}>`).exec(xml);
-  return match ? unescape(match[1]) : undefined;
+  const [open, close] = [`<${name}>`, `</${name}>`];
+  const at = xml.indexOf(open);
+  const end = at < 0 ? -1 : xml.indexOf(close, at);
+  return end < 0 ? undefined : unescape(xml.slice(at + open.length, end));
 };
 
 export const parsePage = (xml) => {
   if (!xml.includes('<ListBucketResult')) throw new Unread('the answer is not an S3 listing');
-  const objects = [...xml.matchAll(/<Contents>(.*?)<\/Contents>/gs)]
-    .map(([, entry]) => ({ key: field(entry, 'Key'), size: Number(field(entry, 'Size')) }))
+  const objects = blocks(xml, 'Contents')
+    .map((entry) => ({ key: field(entry, 'Key'), size: Number(field(entry, 'Size')) }))
     .filter(({ key }) => key !== undefined);
-  const folders = [...xml.matchAll(/<CommonPrefixes>(.*?)<\/CommonPrefixes>/gs)].map(([, entry]) => field(entry, 'Prefix'))
+  const folders = blocks(xml, 'CommonPrefixes').map((entry) => field(entry, 'Prefix'))
     .filter((name) => name !== undefined);
-  return { objects, folders, next: field(xml, 'IsTruncated') === 'true' ? field(xml, 'NextContinuationToken') : undefined };
+  // A page that does not say whether it is the last one, or names no next page, is not a complete listing.
+  const more = field(xml, 'IsTruncated');
+  const next = field(xml, 'NextContinuationToken');
+  if (!['true', 'false'].includes(more)) throw new Unread('the listing does not say whether it is complete');
+  if (more === 'true' && !next) throw new Unread('the listing is cut and names no next page');
+  return { objects, folders, next: more === 'true' ? next : undefined };
 };
 
 // Lists one prefix of a bucket. access is what accessOf of the spec gives, bucketUrl ends without a slash.
@@ -32,8 +51,18 @@ const list = async (store, bucketUrl, prefix, delimiter) => {
     const query = new URLSearchParams({ 'list-type': '2', prefix });
     if (delimiter) query.set('delimiter', '/');
     if (token) query.set('continuation-token', token);
-    const answer = await store.request(`${bucketUrl}?${query}`, { limit: 8 * 1024 * 1024 });
-    if (answer === null) throw new Unread('the store refuses an anonymous listing');
+    let answer;
+    try {
+      answer = await store.request(`${bucketUrl}?${query}`, { limit: store.budget.limits.listBytes });
+    } catch (e) {
+      // These say no. Everything else is a listing that failed, and then the run is not complete.
+      if (page === 0 && [401, 403, 405, 501].includes(e.status)) throw new NoListing(`the store refuses an anonymous listing, HTTP ${e.status}`);
+      throw e;
+    }
+    if (answer === null) {
+      if (page === 0) throw new NoListing('the store has no listing');
+      throw new Unread('a page of the listing is gone');
+    }
     const found = parsePage(new TextDecoder().decode(answer.bytes));
     objects.push(...found.objects);
     folders.push(...found.folders);
@@ -45,9 +74,16 @@ const list = async (store, bucketUrl, prefix, delimiter) => {
 
 // Where the Thing folder of this store is listed, or a reason why it cannot be.
 export const listingOf = (store, collection, spec) => {
-  const access = spec.accessOf(collection);
+  let access;
+  let here;
+  try {
+    access = spec.accessOf(collection);
+    here = decodeURI(store.base);
+  } catch {
+    return { reason: 'partition:glob or storage:schemes of the Collection cannot be read' };
+  }
   if (!access || access.scheme !== 's3') return { reason: 'the Collection names no S3 store' };
-  if (access.https !== decodeURI(store.base)) {
+  if (access.https !== here) {
     return { reason: `the Collection names ${access.https}, which is not where it was read, so its listing says nothing about this copy` };
   }
   return { bucketUrl: access.https.slice(0, -(access.folder.length + 2)), folder: `${access.folder}/` };

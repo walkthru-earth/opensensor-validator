@@ -1,12 +1,15 @@
 // The checks of one data file, from its footer in header mode and from its rows too in deep mode.
 import { cellToLatLng, getResolution, isValidCell } from 'h3-js';
-import { cellHex, pointOf, readRows } from './parquet.mjs';
+import { cellHex, pointOf } from './parquet.mjs';
+import { show } from './report.mjs';
 
 const COMMON = ['event_time_utc_us', 'boot_id', 'sequence', 'time_source', 'h3_cell_id', 'location_source', 'geometry'];
 export const SLOT_US = 900 * 1e6;
 // The board writes a cell centre with 7 decimals, which is about 1 cm.
 const CENTRE = 1e-6;
-const near = (a, b) => Array.isArray(a) && a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= CENTRE);
+const near = (a, b) => Array.isArray(a) && a.length === b.length && a.every((v, i) => typeof v === 'number' && Math.abs(v - b[i]) <= CENTRE);
+export const isBox = (box) => Array.isArray(box) && box.length === 4 && box.every(Number.isFinite);
+const number = (v) => (typeof v === 'number' ? v : NaN);
 // Columns that the profile wants null unless the status of the sensor is valid.
 const GATED = /^(?:sen6x_|sps30_)?(?:pm\d|nc\d|particles_)|^co2_ppm$/;
 
@@ -85,7 +88,7 @@ const checkKeys = (add, summary, spec, thing, collection) => {
   else {
     const errors = spec.footer(footer);
     valid = errors.length === 0;
-    if (footer.thing?.id !== thing) errors.push(`thing.id is ${footer.thing?.id}, the folder is ${thing}`);
+    if (footer.thing?.id !== thing) errors.push(`thing.id is ${show(footer.thing?.id)}, the folder is ${thing}`);
     if (collection && footer.thing?.mobility !== collection['opensensor:mobility']) errors.push('thing.mobility is not that of the Collection');
     if (errors.length > 0) add('PQT-008', errors.join(', '));
   }
@@ -118,6 +121,9 @@ export const checkFooter = ({ report, spec, thing, collection }, { path, slot },
   const { footer, geo } = checkKeys(add, summary, spec, thing, collection);
   const sameTemplate = footer !== undefined && footer.template.sha256 === templateDigestOf(collection);
   checkSchema(add, summary, spec, collection, sameTemplate);
+  if (footer && collection && !sameTemplate) {
+    add('PQT-015', 'the column registry was still checked', { expected: templateDigestOf(collection) ?? null, actual: footer.template.sha256 });
+  }
 
   const { rows, byName } = summary;
   const time = byName.get('event_time_utc_us');
@@ -202,7 +208,7 @@ export const compareItem = ({ report, spec }, itemPath, item, facts) => {
     const micros = have.map((text) => (typeof text === 'string' ? microsOf(text) : NaN));
     if (micros[0] !== facts.start || micros[1] !== facts.end) {
       const text = (us) => (Math.abs(us) < 8.64e18 ? spec.canonical.rfc3339(us) : String(us));
-      add('ITM-006', 'the times differ', { expected: `${text(facts.start)} to ${text(facts.end)}`, actual: have.join(' to ') });
+      add('ITM-006', 'the times differ', { expected: `${text(facts.start)} to ${text(facts.end)}`, actual: have.map((v) => show(v)).join(' to ') });
     }
   }
   const range = props['opensensor:sequence_range'];
@@ -217,7 +223,7 @@ export const compareItem = ({ report, spec }, itemPath, item, facts) => {
       'opensensor:mobility': facts.footer.thing.mobility,
     };
     const wrong = Object.keys(want).filter((key) => props[key] !== want[key]);
-    if (wrong.length > 0) add('ITM-008', wrong.map((key) => `${key} is ${props[key]}, the footer says ${want[key]}`).join(', '));
+    if (wrong.length > 0) add('ITM-008', wrong.map((key) => `${key} is ${show(props[key])}, the footer says ${want[key]}`).join(', '));
   }
   if (facts.located === 0) add('ITM-011', 'no row has a location, so the file may not have a File Item');
   const code = props['grid:code'];
@@ -225,7 +231,7 @@ export const compareItem = ({ report, spec }, itemPath, item, facts) => {
     add('ITM-009', 'grid:code is not the cell of the rows', { expected: `H3-${facts.cells[0]}`, actual: code ?? null });
   }
   const box = facts.summary.byName.get('geometry')?.box;
-  if (box && Array.isArray(item.bbox) && !(item.bbox[0] <= box[0] && item.bbox[1] <= box[1] && item.bbox[2] >= box[2] && item.bbox[3] >= box[3])) {
+  if (box && isBox(item.bbox) && !(item.bbox[0] <= box[0] && item.bbox[1] <= box[1] && item.bbox[2] >= box[2] && item.bbox[3] >= box[3])) {
     add('ITM-009', 'the points of the file are outside the bbox', { expected: box, actual: item.bbox });
   }
 
@@ -234,8 +240,10 @@ export const compareItem = ({ report, spec }, itemPath, item, facts) => {
   const wrong = [];
   for (const entry of Array.isArray(data['table:columns']) ? data['table:columns'] : []) {
     const column = facts.summary.byName.get(entry?.name);
-    const stats = entry?.statistics ?? {};
-    if (!column) wrong.push(`${entry?.name} is not in the file`);
+    const given = entry?.statistics ?? {};
+    // Only numbers are compared. Anything else becomes NaN, which fits nothing.
+    const stats = Object.fromEntries(['valid_percent', 'minimum', 'maximum', 'mean'].map((key) => [key, given[key] === undefined ? undefined : number(given[key])]));
+    if (!column) wrong.push(`${show(entry?.name)} is not in the file`);
     else if (column.known && facts.rows > 0) {
       const percent = round2((100 * (facts.rows - column.nulls)) / facts.rows);
       const [min, max] = [column.min, column.max].map((v) => (typeof v === 'bigint' ? Number(v) : v));
@@ -262,10 +270,9 @@ const RULE_OF = [
   [/^\.(id|collection)\b/, 'ITM-002'],
 ];
 
-// Reads the rows. It checks them, and compares the File Item with the one the profile builds from them.
-export const checkRows = async ({ report, spec, collection }, bytes, facts, item, itemPath) => {
+// The rows of one file against its footer, its name and the rules of the profile.
+export const checkRows = ({ report, collection }, { raw, rows }, facts) => {
   const add = (name, message, values) => report.add(name, facts.path, message, values);
-  const { raw, rows } = await readRows(bytes, facts.metadata);
   const { summary } = facts;
   const { sequence, h3_cell_id: cells, event_time_utc_us: times } = rows;
 
@@ -274,7 +281,13 @@ export const checkRows = async ({ report, spec, collection }, bytes, facts, item
     if (new Set(sequence).size !== sequence.length) add('ROW-006', 'a sequence number comes twice');
     else if (at > 0 && summary.sorted) add('ROW-006', `row ${at + 1} has sequence ${sequence[at]} after ${sequence[at - 1]}`);
   }
+  // From the rows themselves, since the footer statistics can be wrong or missing.
   if (times) {
+    const [from, to] = [BigInt(facts.slot), BigInt(facts.slot + SLOT_US)];
+    const out = raw.event_time_utc_us.findIndex((v) => typeof v === 'bigint' && (v < from || v >= to));
+    if (out >= 0) add('ROW-001', `row ${out + 1} is not in the window of the name`, { actual: String(raw.event_time_utc_us[out]) });
+    const empty = ['event_time_utc_us', 'sequence', 'boot_id'].find((name) => raw[name]?.includes(null));
+    if (empty) add('ROW-002', `${empty} is null in row ${raw[empty].indexOf(null) + 1}`);
     const at = times.findIndex((v, i) => i > 0 && !(v > times[i - 1]));
     if (at > 0) add('ROW-007', `row ${at + 1} is not later than the row before it`);
   }
@@ -315,17 +328,20 @@ export const checkRows = async ({ report, spec, collection }, bytes, facts, item
   }
   if (wrong.length > 0) add('ROW-008', wrong.join(', '));
 
-  const loud = collectionColumns(collection).filter((c) => GATED.test(c.name) && rows[c.name]).filter((c) => {
+  const loud = collectionColumns(collection).filter((c) => GATED.test(c.name) && Object.hasOwn(rows, c.name)).filter((c) => {
     const gate = c['opensensor:valid_when'];
-    return gate && 'equals' in gate && rows[gate.column] && rows[c.name].some((v, i) => v !== null && rows[gate.column][i] !== gate.equals);
+    return gate && typeof gate === 'object' && typeof gate.column === 'string' && 'equals' in gate && Object.hasOwn(rows, gate.column) && rows[c.name].some((v, i) => v !== null && rows[gate.column][i] !== gate.equals);
   });
-  if (loud.length > 0) add('ROW-009', loud.map((c) => `${c.name} without ${c['opensensor:valid_when'].column} ${c['opensensor:valid_when'].equals}`).join(', '));
+  if (loud.length > 0) add('ROW-009', loud.map((c) => `${c.name} without ${c['opensensor:valid_when'].column} ${show(c['opensensor:valid_when'].equals)}`).join(', '));
+};
 
-  if (!item) return;
+// The File Item against the bytes, and against the one the profile builds from the rows. rows is undefined when they
+// could not be read.
+export const compareRows = async ({ report, spec, collection }, bytes, rows, facts, item, itemPath) => {
   const sha256 = hexOf(await crypto.subtle.digest('SHA-256', bytes));
   const stated = item.assets?.data?.['file:checksum'];
   if (stated !== `1220${sha256}`) report.add('ITM-004', itemPath, 'the checksum differs', { expected: `1220${sha256}`, actual: stated ?? null });
-  if (!facts.footer) return;
+  if (!rows || !facts.footer) return;
   // The Collection carries the template columns, so it stands in for the template when both have the same digest.
   // For a file of another template the statistics stay with the comparison of header mode.
   const template = facts.sameTemplate ? collection : { item_assets: { data: { 'table:columns': [] } } };

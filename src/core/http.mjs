@@ -12,14 +12,23 @@ export const LIMITS = {
   waitMs: 1000,
   concurrency: 8,
   listPages: 1000,
+  // A page has at most 1000 keys, which takes about 0.5 MB.
+  listBytes: 2 * 1024 * 1024,
+  // A file holds 15 minutes. Both are far above one row per 10 seconds, and they bound the memory of a hostile file.
+  rows: 100_000,
+  unpackedBytes: 64 * 1024 * 1024,
 };
 
 // The store may be fine, but the tool could not read it.
 export class Unread extends Error {}
 // A limit of the whole run was met, so nothing more is read.
 export class Stopped extends Error {}
-// The content is there and is larger than a limit allows.
+// The content is there and is beyond a limit of the tool, so the tool does not know whether it is good.
 export class TooLarge extends Error {}
+// The store answers that it gives no anonymous listing. That is allowed, unlike a listing that fails.
+export class NoListing extends Error {}
+// A symbolic link or a special file in a local folder, which is never followed or opened.
+export class NotAFile extends Error {}
 
 // Counts what a run reads and holds the limits of the whole run.
 export class Budget {
@@ -27,19 +36,27 @@ export class Budget {
 
   bytes = 0;
 
-  constructor(limits) {
+  constructor(limits, signal) {
     this.limits = limits;
+    this.signal = signal;
     this.end = Date.now() + limits.totalMs;
   }
 
   check() {
+    this.signal?.throwIfAborted();
     if (Date.now() >= this.end) throw new Stopped(`the run reached its limit of ${this.limits.totalMs / 1000} seconds`);
     if (this.bytes >= this.limits.totalBytes) throw new Stopped(`the run reached its limit of ${this.limits.totalBytes} bytes`);
   }
 }
 
-// A name or address of the machine itself or of a local network. A store that names one is not a public store.
-const isLocal = (host) => /^(localhost|\[.*\]|\d+(\.\d+){3})$/i.test(host) || /\.(localhost|local|internal)$/i.test(host);
+// A name of the machine itself or of a local network, or any IP address. A public store has a public name.
+// The URL parser has already turned the decimal, octal and hex forms of an address into four numbers with dots, and it
+// puts IPv6 in brackets, without a dot. A dot at the end of a name means the same name, and a name of one part is never public.
+const isLocal = (name) => {
+  const host = name.toLowerCase().replace(/\.+$/, '');
+  return /^\d+(\.\d+){3}$/.test(host) || !host.includes('.')
+    || /\.(localhost|localdomain|local|internal|intranet|lan|home|corp|private|home\.arpa)$/.test(host);
+};
 export const isPublicHttps = (href) => {
   if (!URL.canParse(href)) return false;
   const url = new URL(href);
@@ -79,7 +96,8 @@ export class HttpStore {
 
   async #once(href, headers) {
     const { limits } = this.budget;
-    const signal = AbortSignal.timeout(limits.requestMs);
+    const timeout = AbortSignal.timeout(limits.requestMs);
+    const signal = this.budget.signal ? AbortSignal.any([timeout, this.budget.signal]) : timeout;
     let at = href;
     for (let hop = 0; ; hop += 1) {
       if (!isPublicHttps(at)) throw new Unread(`${at} is not a public https address`);
@@ -96,25 +114,32 @@ export class HttpStore {
     }
   }
 
-  // Gives { bytes, status, headers }, or null when the store does not have the object.
-  // Amazon S3 answers 403 for a missing object to a reader that may not list, so 403 counts as missing.
+  // Gives { bytes, status, headers }, or null when the store says that it does not have the object.
+  // Amazon S3 answers 403 for a missing object to a reader that may not list. The tool cannot tell the two apart, so a
+  // 403 is a read that failed.
   async request(href, { headers = {}, limit }) {
     const { limits } = this.budget;
     for (let left = limits.tries - 1; ; left -= 1) {
       try {
         const response = await this.#once(href, headers);
-        if (response.status === 404 || response.status === 403 || response.status === 410) {
+        if (response.status === 404 || response.status === 410) {
           await response.body?.cancel();
           return null;
         }
-        if (!response.ok) {
+        if (response.status === 416 && headers.range) {
           await response.body?.cancel();
-          const error = new Unread(`HTTP ${response.status}`);
+          return { status: 416 };
+        }
+        if (response.status !== 200 && !(response.status === 206 && headers.range)) {
+          await response.body?.cancel();
+          const error = new Unread(`HTTP ${response.status}${response.status === 403 ? ', which some stores also answer for an object they do not have' : ''}`);
+          error.status = response.status;
           error.retry = response.status >= 500 || response.status === 429;
           throw error;
         }
         return { bytes: await collect(response, limit, this.budget), status: response.status, headers: response.headers };
       } catch (e) {
+        this.budget.signal?.throwIfAborted();
         if (e instanceof Stopped || e instanceof TooLarge) throw e;
         const known = e instanceof Unread;
         if ((known && !e.retry) || left <= 0) throw known ? e : new Unread(`no answer, ${e.cause?.code ?? e.name}`);
@@ -133,12 +158,17 @@ export class HttpStore {
       headers: { range: `bytes=-${count}` }, limit: this.budget.limits.dataBytes,
     });
     if (answer === null) return null;
-    if (answer.status !== 206) {
-      this.ignoresRange = true;
-      return { bytes: answer.bytes, size: answer.bytes.length, whole: true };
+    const all = (bytes) => ({ bytes, size: bytes.length, whole: true });
+    const range = answer.status === 206 && /^bytes (\d+)-(\d+)\/(\d+)$/.exec(answer.headers.get('content-range') ?? '');
+    if (range) {
+      const [first, last, size] = range.slice(1).map(Number);
+      if (last === size - 1 && last - first + 1 === answer.bytes.length) return { bytes: answer.bytes, size, whole: first === 0 };
     }
-    const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(answer.headers.get('content-range') ?? '');
-    const size = range ? Number(range[3]) : undefined;
-    return { bytes: answer.bytes, size, whole: size === answer.bytes.length };
+    // 416 is the answer for an empty object. Any other answer here comes from a host that does not do ranges well.
+    if (answer.status !== 416) this.ignoresRange = true;
+    if (answer.status === 200) return all(answer.bytes);
+    // Without a good Content-Range the size is not known, and the whole object gives it.
+    const bytes = await this.get(path, this.budget.limits.dataBytes);
+    return bytes && all(bytes);
   }
 }

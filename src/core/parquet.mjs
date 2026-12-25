@@ -1,14 +1,11 @@
 // Reads the footer of a Parquet file, and its rows for deep mode.
 import { parquetMetadata, parquetReadObjects } from 'hyparquet';
-import { compressors } from 'hyparquet-compressors';
-import { TooLarge } from './http.mjs';
+import { LIMITS, TooLarge } from './http.mjs';
+import { checkPages, checkShape, compressors, skimStruct } from './pages.mjs';
 
 // Times stay int64 microseconds, since a Date keeps only milliseconds.
 const parsers = { timestampFromMicroseconds: (us) => us };
 const MAGIC = 0x31524150; // PAR1, little endian
-// A file holds 15 minutes. This is far above one row per 10 seconds, and it bounds the memory of a hostile file.
-export const MAX_ROWS = 100_000;
-const MAX_UNPACKED = 256 * 1024 * 1024;
 
 const viewOf = (bytes) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 const lengthOf = (bytes) => {
@@ -31,17 +28,18 @@ export const readFooter = async (store, path, hint, whole = false) => {
   }
   if (part === null) return null;
   const need = lengthOf(part.bytes);
+  if (need > part.size) throw new Error('the footer length is larger than the file');
   if (need > limits.footerBytes) throw new TooLarge(`the footer of ${need} bytes is larger than ${limits.footerBytes}`);
-  if (part.size !== undefined && need > part.size) throw new Error('the footer length is larger than the file');
   if (need > part.bytes.length) {
-    if (part.whole) throw new Error('the footer length is larger than the file');
     part = await store.tail(path, need);
     if (part === null || part.bytes.length < need) throw new Error('the footer could not be read in full');
   }
   hint.bytes = Math.max(hint.seen ? hint.bytes : 0, need + 256);
   hint.seen = true;
+  skimStruct(viewOf(part.bytes), part.bytes.length - need);
   // geoparquet false keeps the type the schema has. Otherwise a geo key alone would make a column a GEOMETRY.
   const metadata = parquetMetadata(part.bytes, { parsers, geoparquet: false });
+  checkShape(metadata);
   return { ...part, metadata };
 };
 
@@ -122,11 +120,8 @@ export const cellHex = (v) => (v === null || v === undefined ? null : BigInt.asU
 
 // The rows as { column: values }. raw keeps int64 exact. rows is the form buildItem of the spec takes, as its
 // scripts/parquet.mjs makes it, with cells as hex and no geometry.
-export const readRows = async (bytes, metadata) => {
-  if (Number(metadata.num_rows) > MAX_ROWS) throw new TooLarge(`it has more than ${MAX_ROWS} rows`);
-  const unpacked = metadata.row_groups.flatMap((g) => g.columns)
-    .reduce((sum, c) => sum + Number(c.meta_data?.total_uncompressed_size ?? 0), 0);
-  if (unpacked > MAX_UNPACKED) throw new TooLarge(`its columns unpack to more than ${MAX_UNPACKED} bytes`);
+export const readRows = async (bytes, metadata, limits = LIMITS) => {
+  checkPages(bytes, metadata, limits);
   const file = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
   const names = metadata.schema.slice(1).map((s) => s.name);
   // The parser keeps a geometry as its WKB bytes.

@@ -12,7 +12,8 @@ The target is a store, a Thing folder, or its catalog.json or collection.json.
   --json               print the JSON report
   --output <file>      write the JSON report to a file too
   --all                print every finding, not three of each rule
-  --max-files <n>      check only the newest n files of each Thing
+  --max-files <n>      check only the newest n files of each Thing. The report
+                       then says that it is partial
   --severity <r=s>     give a rule another severity, such as OST-FIL-001=warning,
                        can be given again. A rule cannot be switched off
   --no-list            do not ask the store for a listing
@@ -25,7 +26,7 @@ The target is a store, a Thing folder, or its catalog.json or collection.json.
   --version            print the version and the commit of the profile
 
 The exit code is 0 for a pass, 1 for an error in the store, and 2 for a wrong
-option or a store that could not be read in full.
+option, a store that could not be read in full, or a store with nothing in it.
 `;
 
 const main = async () => {
@@ -72,8 +73,17 @@ const main = async () => {
     limits: Object.fromEntries(Object.entries(limits).filter(([, value]) => value !== undefined)),
   });
   const json = `${JSON.stringify(report, null, 2)}\n`;
-  if (values.output) writeFileSync(values.output, json);
-  return [values.json ? json : textOf(report, { all: values.all }), exitCodeOf(report)];
+  const shown = values.json ? json : textOf(report, { all: values.all });
+  if (values.output) {
+    try {
+      writeFileSync(values.output, json);
+    } catch (e) {
+      // The run can have taken minutes, so its result is still printed.
+      process.stderr.write(`the report could not be written to ${values.output}, ${e.code ?? e.message}\n`);
+      return [shown, 2];
+    }
+  }
+  return [shown, exitCodeOf(report)];
 };
 
 try {

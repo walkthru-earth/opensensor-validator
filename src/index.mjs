@@ -16,5 +16,11 @@ export const validate = async (target, options = {}) => {
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(target)) return validateUrl(target, spec, options);
   const path = resolve(target);
   if (!statSync(path, { throwIfNoEntry: false })) throw new EntryError(`${target} does not exist`);
-  return validateFolder(path.split(sep).join('/'), spec, (folder, budget) => new LocalStore(folder, { budget }), options);
+  return validateFolder(path.split(sep).join('/'), spec, (folder, budget) => {
+    try {
+      return new LocalStore(folder, { budget });
+    } catch {
+      throw new EntryError(`${target} is not in a folder that can be read`);
+    }
+  }, options);
 };

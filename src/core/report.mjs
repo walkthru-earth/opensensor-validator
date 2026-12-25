@@ -8,8 +8,18 @@ export const clean = (value) => {
   const text = String(value).replace(UNSAFE, ' ');
   return text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)} ...` : text;
 };
+// A value of a document inside a message. Anything can be there, also an object that throws when it becomes text.
+export const show = (value, most = 80) => {
+  let text;
+  try {
+    text = typeof value === 'object' && value !== null ? JSON.stringify(value, (k, v) => (typeof v === 'bigint' ? String(v) : v)) : String(value);
+  } catch {
+    text = 'a value that cannot be shown';
+  }
+  return clean(text.length > most ? `${text.slice(0, most)}...` : text);
+};
 // Reads the severity option, { 'OST-FIL-001': 'warning' }. A rule can go up or down, and never off.
-// The two rules of an incomplete run stay as they are, since a change of them could hide that something was not read.
+// The rules of an incomplete run stay as they are, since a change of them could hide that something was not read.
 export const severitiesOf = (option = {}) => {
   if (option === null || typeof option !== 'object' || Array.isArray(option)) throw new Error('severity is an object of rule ids');
   const changes = new Map();
@@ -27,7 +37,7 @@ const plain = (value) => {
   if (value === undefined) return undefined;
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   if (typeof value === 'boolean' || value === null) return value;
-  return clean(typeof value === 'string' ? value : JSON.stringify(value, (k, v) => (typeof v === 'bigint' ? String(v) : v)));
+  return show(value, MAX_TEXT);
 };
 
 export class Report {
@@ -73,6 +83,7 @@ export class Report {
       ...facts,
       result: faults ? 'fail' : complete ? 'pass' : 'incomplete',
       complete,
+      partial: findings.some((f) => f.rule === `${PREFIX}-CRL-003`),
       // Every change of the caller, also of a rule with no finding, so a reader sees what the result rests on.
       severity_changes: Object.fromEntries([...this.#severities].sort(([a], [b]) => text(a, b))
         .map(([id, used]) => [id, { default: RULES.get(id).severity, used }])),
@@ -109,6 +120,7 @@ export const textOf = (report, { all = false, examples = 3 } = {}) => {
   lines.push(`${transfer.requests} reads, ${size(transfer.bytes)}, ${(report.duration_ms / 1000).toFixed(1)} s`);
   const changes = Object.entries(report.severity_changes).map(([id, { default: old, used }]) => `${id} from ${old} to ${used}`);
   if (changes.length > 0) lines.push(`severity changed by the caller, ${changes.join(', ')}`);
-  lines.push(`${report.result.toUpperCase()}, ${summary.error} errors, ${summary.warning} warnings, ${summary.info} infos`);
+  if (report.partial) lines.push('PARTIAL, only the newest files were checked, so the result says nothing about the others');
+  lines.push(`${report.result.toUpperCase()}${report.partial ? ' of a part' : ''}, ${summary.error} errors, ${summary.warning} warnings, ${summary.info} infos`);
   return `${lines.join('\n')}\n`;
 };
