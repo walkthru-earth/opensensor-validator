@@ -4,6 +4,8 @@ export const LIMITS = {
   jsonBytes: 2 * 1024 * 1024,
   dataBytes: 32 * 1024 * 1024,
   footerBytes: 1024 * 1024,
+  // A README.md or AGENTS.md. The one of a Collection is searched once for each column.
+  markdownBytes: 256 * 1024,
   totalBytes: 1024 * 1024 * 1024,
   requestMs: 20_000,
   totalMs: 15 * 60_000,
@@ -17,6 +19,8 @@ export const LIMITS = {
   // A file holds 15 minutes. Both are far above one row per 10 seconds, and they bound the memory of a hostile file.
   rows: 100_000,
   unpackedBytes: 64 * 1024 * 1024,
+  // Rows times columns. A few bytes of a file can stand for any number of cells, and many columns can share them.
+  cells: 1_000_000,
 };
 
 // The store may be fine, but the tool could not read it.
@@ -52,9 +56,10 @@ export class Budget {
 // A name of the machine itself or of a local network, or any IP address. A public store has a public name.
 // The URL parser has already turned the decimal, octal and hex forms of an address into four numbers with dots, and it
 // puts IPv6 in brackets, without a dot. A dot at the end of a name means the same name, and a name of one part is never public.
+// No name is longer than 253 characters. A longer one is refused before a pattern sees it.
 const isLocal = (name) => {
-  const host = name.toLowerCase().replace(/\.+$/, '');
-  return /^\d+(\.\d+){3}$/.test(host) || !host.includes('.')
+  const host = (name.endsWith('.') ? name.slice(0, -1) : name).toLowerCase();
+  return host.length > 253 || host.endsWith('.') || /^\d+(\.\d+){3}$/.test(host) || !host.includes('.')
     || /\.(localhost|localdomain|local|internal|intranet|lan|home|corp|private|home\.arpa)$/.test(host);
 };
 export const isPublicHttps = (href) => {

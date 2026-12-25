@@ -12,7 +12,8 @@ PROFILE.md is the profile of [stac-opensensor](https://github.com/walkthru-earth
 The severity is the default. A caller can change it for a run, and the report then says so.
 
 An error is a MUST of its source that does not hold. A warning needs a person to look. An info is a fact to know.
-`CRL-001` and `CRL-002` say that the tool could not see everything. On their own they give the result `incomplete`.
+`OST-CRL-001`, `OST-CRL-002`, `OST-CRL-008`, `OST-CRL-009`, `OST-CRL-010` and `OST-CRL-011`
+say that the tool could not see everything. On their own they give the result `incomplete`, and their severity cannot change.
 
 ## The run itself
 

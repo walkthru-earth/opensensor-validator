@@ -5,10 +5,14 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { isPublicHttps } from '../src/core/http.mjs';
+import { parquetMetadata } from 'hyparquet';
+import { ByteWriter } from 'hyparquet-writer';
+import { writeMetadata } from 'hyparquet-writer/src/metadata.js';
+import { LIMITS, TooLarge, isPublicHttps } from '../src/core/http.mjs';
 import { parsePage } from '../src/core/listing.mjs';
-import { skimStruct, unpackLz4 } from '../src/core/pages.mjs';
-import { EntryError, exitCodeOf, validate } from '../src/index.mjs';
+import { checkPages, skimStruct, unpackLz4 } from '../src/core/pages.mjs';
+import { readRows } from '../src/core/parquet.mjs';
+import { EntryError, exitCodeOf, loadSpec, validate } from '../src/index.mjs';
 import { CORES3, Copy, DAY, EPAPER, FILE, FIXTURE, MONTH } from './store.mjs';
 import { BASE, PREFIX, limits, newRules, server } from './web.mjs';
 
@@ -140,6 +144,9 @@ test('a listing that fails makes the run incomplete', async (t) => {
     ['cut with an empty next page', answers(`${LIST}<IsTruncated>true</IsTruncated><NextContinuationToken></NextContinuationToken>${some}${END}`)],
     ['no word on whether it is complete', answers(LIST + some + END)],
     ['cut inside an entry', answers(`${LIST}<IsTruncated>false</IsTruncated>${some}<Contents><Key>x</Key>`)],
+    ['cut between two entries', answers(`${LIST}<IsTruncated>false</IsTruncated>${some}`)],
+    ['an entry with no Key', answers(`${LIST}<IsTruncated>false</IsTruncated>${some}<Contents><Size>1</Size></Contents>${END}`)],
+    ['a folder with no name', answers(`${LIST}<IsTruncated>false</IsTruncated>${some}<CommonPrefixes></CommonPrefixes>${END}`)],
     ['no Collection in it', answers(`${LIST}<IsTruncated>false</IsTruncated>${END}`)],
     ['the second page fails', { special: (url) => (url.searchParams.has('continuation-token') ? new Response('', { status: 403 }) : undefined) }],
   ]) {
@@ -159,12 +166,12 @@ test('a store that says it gives no listing is not at fault', async (t) => {
 });
 
 test('a hostile listing takes no time', async (t) => {
-  const page = (tag) => `${LIST}<IsTruncated>false</IsTruncated>${`<${tag}>`.repeat(Math.floor(1_900_000 / (tag.length + 2)))}`;
+  const page = (tag) => `${LIST}<IsTruncated>false</IsTruncated>${`<${tag}>`.repeat(Math.floor(1_900_000 / (tag.length + 2)))}${END}`;
   for (const tag of ['Contents', 'CommonPrefixes', 'Key', 'IsTruncated']) {
     quick(500, () => { try { parsePage(page(tag)); } catch (e) { assert.match(e.message, /cut/); } });
   }
-  quick(1000, () => parsePage(`${LIST}<IsTruncated>false</IsTruncated>${'<Contents></Contents>'.repeat(90_000)}`));
-  quick(1000, () => parsePage(`${LIST}<IsTruncated>false</IsTruncated>${'<Contents><Key>&#</Key></Contents>'.repeat(50_000)}`));
+  quick(1000, () => parsePage(`${LIST}<IsTruncated>false</IsTruncated>${'<Contents><Key></Key></Contents>'.repeat(60_000)}${END}`));
+  quick(1000, () => parsePage(`${LIST}<IsTruncated>false</IsTruncated>${'<Contents><Key>&#</Key></Contents>'.repeat(50_000)}${END}`));
   incomplete(await web(new Copy(t), {}, answers('x'.repeat(2 * 1024 * 1024 + 1))), ['CRL-008', 'LNK-005']);
 });
 
@@ -282,6 +289,13 @@ test('only a public name is read', () => {
   }
 });
 
+test('a long host name is refused at once', () => {
+  for (const host of [`${'a'.repeat(300)}.org`, `${'a.'.repeat(200)}org`, `a${'.'.repeat(200_000)}b`, `a.b${'.'.repeat(200_000)}`]) {
+    quick(1000, () => assert.equal(isPublicHttps(`https://${host}/x`), false));
+  }
+  for (const host of ['x.lan..', 'example.org..']) assert.equal(isPublicHttps(`https://${host}/x`), false, host);
+});
+
 // Answers of a web store
 
 test('a range answer that does not state its range still gives the size', async (t) => {
@@ -315,6 +329,59 @@ test('403 and 429 are reads that failed, not missing objects', async (t) => {
   await assert.rejects(validate(`${BASE}${EPAPER}/`, { limits, fetcher: server(store, nothing).fetcher }), EntryError);
 });
 
+test('a file that goes away or changes between two reads of its footer is a read that failed', async (t) => {
+  const store = new Copy(t);
+  // A long key makes the footer larger than the first range, so that every read of it needs a second one.
+  store.key(FILE, 'geo', (d) => { d.padding = 'x'.repeat(9000); });
+  const bytes = store.read(parquet);
+  const other = new Copy(t);
+  other.key(FILE, 'geo', (d) => { d.padding = 'x'.repeat(9001); });
+  const same = await web(store);
+  for (const [name, second] of [
+    ['gone', () => new Response('', { status: 404 })],
+    ['another file', (range) => [other.read(parquet), range]],
+    ['not Parquet any more', (range) => [Buffer.alloc(bytes.length), range]],
+    ['shorter', (range) => [bytes.subarray(100), range]],
+  ]) {
+    let reads = 0;
+    const special = (url, headers) => {
+      if (!decodeURIComponent(url.pathname).endsWith(parquet)) return undefined;
+      reads += 1;
+      if (reads === 1) return undefined;
+      const answer = second(Number(headers.range?.slice('bytes=-'.length)));
+      if (answer instanceof Response) return answer;
+      const [file, count] = answer;
+      return new Response(file.subarray(-count), { status: 206, headers: { 'content-range': `bytes ${file.length - count}-${file.length - 1}/${file.length}` } });
+    };
+    // One file at a time, so that no other footer widens the first range.
+    const report = await web(store, { maxFiles: 1, limits: { ...limits, concurrency: 1 } }, { special });
+    assert.ok(reads >= 2, name);
+    assert.ok(report.findings.some((f) => f.rule === 'OST-CRL-001' && f.path === parquet), `${name}, ${newRules(report)}`);
+    assert.ok(!newRules(report).includes('PQT-001'), name);
+    assert.equal(report.complete, false, name);
+  }
+  assert.equal(same.complete, true);
+});
+
+test('an unread newest file says nothing about the template of the Collection', async (t) => {
+  const store = new Copy(t);
+  // The older files name an older template, which is right as long as the newest file has that of the Collection.
+  const old = [`${DAY}/data_0300`, `${DAY}/data_0300_02`];
+  for (const stem of old) store.key(stem, 'opensensor', (d) => { d.template.sha256 = 'a'.repeat(64); });
+  const clean = newRules(await web(store));
+  assert.ok(!clean.includes('COL-008'), clean.join());
+  for (const path of [parquet, item]) {
+    const special = (url) => (decodeURIComponent(url.pathname).endsWith(path) ? new Response('', { status: 500 }) : undefined);
+    const report = await web(store, {}, { special });
+    assert.deepEqual(newRules(report), [...clean, 'CRL-001'].toSorted(), path);
+    assert.equal(report.result, 'incomplete', path);
+  }
+  // An older file that is not read changes nothing. The newest one still counts.
+  store.key(FILE, 'opensensor', (d) => { d.template.sha256 = 'b'.repeat(64); });
+  const special = (url) => (decodeURIComponent(url.pathname).endsWith(`${old[0]}.parquet`) ? new Response('', { status: 500 }) : undefined);
+  assert.ok(newRules(await web(store, {}, { special })).includes('COL-008'));
+});
+
 test('an empty data file is a fault on the web as in a folder', async (t) => {
   const store = new Copy(t);
   store.write(parquet, '');
@@ -337,12 +404,50 @@ test('an answer that is a part of a document nobody asked a part of is not read 
 test('a limit of the tool is not a fault of the store', async (t) => {
   const store = new Copy(t);
   for (const [name, value, mode] of [
-    ['footerBytes', 5000, 'header'], ['dataBytes', 6000, 'deep'], ['rows', 80, 'deep'], ['unpackedBytes', 9000, 'deep'], ['jsonBytes', 20_000, 'json'],
+    ['footerBytes', 5000, 'header'], ['dataBytes', 6000, 'deep'], ['rows', 80, 'deep'], ['unpackedBytes', 9000, 'deep'], ['cells', 900, 'deep'], ['jsonBytes', 20_000, 'json'],
   ]) {
     const report = await validate(store.root, { mode, limits: { [name]: value } });
     assert.ok(newRules(report).includes('CRL-008'), name);
     assert.equal(report.summary.error, 0, name);
     assert.equal(report.result, 'incomplete', name);
+  }
+});
+
+test('a document that names one extension many times is checked in a moment', async (t) => {
+  const store = new Copy(t);
+  store.json(collection, (d) => { d.stac_extensions = Array(200).fill(d.stac_extensions).flat(); });
+  const { stac } = loadSpec();
+  const doc = JSON.parse(store.read(collection));
+  // One name for each schema, whatever the document says.
+  const { errors } = stac({ ...doc, 'storage:schemes': 1 });
+  assert.equal(errors.length, new Set(errors).size);
+  assert.ok(newRules(await validate(store.root)).includes('DOC-002'));
+});
+
+test('a README or a Collection beyond a limit is not searched', async (t) => {
+  const long = new Copy(t);
+  long.write(`${EPAPER}/README.md`, `${long.read(`${EPAPER}/README.md`)}${' '.repeat(LIMITS.markdownBytes)}`);
+  incomplete(await validate(long.root), ['CRL-008'], 'README.md');
+  for (const columns of [Array.from({ length: 1001 }, (_, i) => ({ name: `c${i}`, type: 'float' })), Array(1001).fill({}), 'x'.repeat(1001)]) {
+    const wide = new Copy(t);
+    wide.json(collection, (d) => { d.item_assets.data['table:columns'] = columns; });
+    const report = await validate(wide.root);
+    assert.match(report.findings.find((f) => f.rule === 'OST-CRL-008' && f.path === collection).message, /more than 1000 columns/);
+    assert.equal(report.summary.error, 0);
+    assert.equal(report.result, 'incomplete');
+  }
+});
+
+test('a document with a very long list is not checked entry by entry', async (t) => {
+  for (const [path, edit] of [
+    [collection, (d) => { d.extent.spatial.bbox = Array.from({ length: 10_001 }, (_, i) => [0, 0, 1, i]); }],
+    [`${MONTH}/catalog.json`, (d) => { d.links = Array.from({ length: 10_001 }, () => d.links[0]); }],
+  ]) {
+    const store = new Copy(t);
+    store.json(path, edit);
+    const report = await validate(store.root);
+    assert.match(report.findings.find((f) => f.rule === 'OST-CRL-008' && f.path === path).message, /list of more than 10000/);
+    assert.equal(report.result, 'incomplete');
   }
 });
 
@@ -424,6 +529,165 @@ for (const [name, page, edit, rule, says] of [
     assert.notEqual(report.result, 'pass');
   });
 }
+
+// Whole files of our own. The command runs in a process with a small heap, so a guard that is gone fails here in a
+// second and does not take the test runner with it.
+
+const [PLAIN, RLE, RLE_DICTIONARY] = [0, 3, 8];
+const v1 = (count, encoding) => [...i32(count), ...i32(encoding), ...i32(3), ...i32(3), 0];
+const v2 = (count, encoding, { nulls = 0, rows = count, levels: bytes = 0, plain = false } = {}) => [...[count, nulls, rows, encoding].flatMap(i32), ...(Array.isArray(bytes) ? bytes : i32(bytes)), ...i32(0), ...(plain ? [0x12] : []), 0];
+const dictionary = (count) => [...i32(count), ...i32(PLAIN), 0];
+// type is 0 for a data page, 2 for a dictionary page and 3 for a data page of version 2. headers are [field, bytes].
+const rawPage = (type, headers, body, { packed = i32(body.length) } = {}) => {
+  let last = 3;
+  const structs = headers.flatMap(([field, bytes]) => {
+    const head = ((field - last) << 4) | 12;
+    last = field;
+    return [head, ...bytes];
+  });
+  return [...i32(type), ...i32(body.length), ...packed, ...structs, 0, ...body];
+};
+const HUGE = [0x80, 0x84, 0xaf, 0xbf, 1]; // the head of a run of 200 million values
+const cell = (name, page, more = {}) => ({ name, page, type: 'INT32', repetition_type: 'REQUIRED', ...more });
+
+// columns is a list of cell. Columns with the same page object share its bytes in the file.
+const fileOf = (columns, rows, edit = () => {}) => {
+  const at = new Map();
+  const parts = [Buffer.from('PAR1')];
+  let length = 4;
+  for (const { page } of columns) {
+    if (at.has(page)) continue;
+    at.set(page, length);
+    parts.push(Buffer.from(page));
+    length += page.length;
+  }
+  const metadata = {
+    version: 2,
+    num_rows: BigInt(rows),
+    schema: [{ name: 'telemetry', num_children: columns.length }, ...columns.map(({ page, start, ...element }) => element)],
+    row_groups: [{
+      num_rows: BigInt(rows),
+      total_byte_size: BigInt(length),
+      columns: columns.map(({ name, type, page, start = 0 }) => ({
+        meta_data: {
+          type, encodings: ['PLAIN'], path_in_schema: [name], codec: 'UNCOMPRESSED', num_values: BigInt(rows),
+          total_uncompressed_size: BigInt(page.length), total_compressed_size: BigInt(page.length), data_page_offset: BigInt(at.get(page) + start),
+        },
+      })),
+    }],
+  };
+  edit(metadata);
+  const writer = new ByteWriter();
+  writeMetadata(writer, metadata);
+  return Buffer.concat([...parts, Buffer.from(writer.getBuffer()), Buffer.from('PAR1')]);
+};
+const guard = (file, most = LIMITS) => {
+  const bytes = new Uint8Array(file);
+  checkPages(bytes, parquetMetadata(bytes, { geoparquet: false }), most);
+};
+const command = (root, mode) => {
+  const run = spawnSync(process.execPath, ['--max-old-space-size=256', fileURLToPath(new URL('../bin/cli.mjs', import.meta.url)), '--json', '--mode', mode, root], { encoding: 'utf8', timeout: 60_000 });
+  assert.ok(run.stdout.startsWith('{'), `no report, exit ${run.status}, ${run.stderr.slice(0, 300)}`);
+  return JSON.parse(run.stdout);
+};
+// Deep mode gives a report with one rule more than header mode, on this file, and with the words of the guard.
+const refused = (t, file, rule, says) => {
+  const store = new Copy(t);
+  plant(store);
+  store.write(parquet, file);
+  store.seal(FILE);
+  const [header, full] = [command(store.root, 'header'), command(store.root, 'deep')];
+  assert.deepEqual(newRules(full), [...newRules(header), rule].toSorted());
+  const { message } = full.findings.find((f) => f.rule === `OST-${rule}` && f.path === parquet) ?? {};
+  assert.match(message, says);
+  assert.ok(planted(full), 'it hides a fault of another file');
+  assert.equal(full.result, 'fail');
+};
+
+const two = rawPage(0, [[5, v1(2, PLAIN)]], [1, 0, 0, 0, 2, 0, 0, 0]);
+const text = { type: 'BYTE_ARRAY' };
+// The first value says that it has 2 thousand million bytes. Only the decoder looks at the length of a value.
+const tooLong = rawPage(0, [[5, v1(2, PLAIN)]], [0xff, 0xff, 0xff, 0x7f, 0, 0, 0, 0]);
+for (const [name, file, rule, says] of [
+  ['two columns of one name', fileOf([cell('x', rawPage(0, [[5, v1(2, PLAIN)]], [2, 0, 0, 0, 4, 1]), { repetition_type: 'OPTIONAL' }), cell('x', two)], 2),
+    'PQT-001', /two columns have the name x/],
+  ['a page of version 2 with the header of version 1 too', fileOf([cell('x', rawPage(3, [[5, v1(1, PLAIN)], [8, v2(1e9, RLE_DICTIONARY, { rows: 1 })]], [1, ...HUGE, 1]))], 1),
+    'PQT-001', /does not have the one header of its type/],
+  ['a dictionary page with the header of a data page too', fileOf([cell('x', [...rawPage(2, [[5, v1(1, PLAIN)], [7, dictionary(1e9)]], []), ...rawPage(0, [[5, v1(1, PLAIN)]], [1, 0, 0, 0])], { type: 'BOOLEAN' })], 1),
+    'PQT-001', /does not have the one header of its type/],
+  ['a page with the header of another type', fileOf([cell('x', rawPage(3, [[5, v1(2, PLAIN)]], [1, 0, 0, 0, 2, 0, 0, 0]))], 2),
+    'PQT-001', /does not have the one header of its type/],
+  ['a page size that is not a whole number', fileOf([cell('x', rawPage(0, [[5, v1(2, PLAIN)]], [1, 0, 0, 0, 2, 0, 0, 0], { packed: [0x17, 0, 0, 0, 0, 0, 0, 0x1e, 0x40] }))], 2),
+    'PQT-001', /is not inside its column/],
+  ['two dictionary pages', fileOf([cell('x', [...rawPage(2, [[7, dictionary(1)]], [1, 0, 0, 0]), ...rawPage(2, [[7, dictionary(1)]], [1, 0, 0, 0]), ...two])], 2),
+    'PQT-001', /a dictionary page that is not the first page/],
+  // The decoder ignores these levels, so it would read a run that no check has seen.
+  ['levels in a column that has none', fileOf([cell('x', rawPage(3, [[8, v2(2, RLE_DICTIONARY, { levels: 7, plain: true })]], [1, ...HUGE, 1, 1, 4, 1]))], 2),
+    'PQT-001', /levels that do not fit/],
+  ['a length of levels that is not a whole number', fileOf([cell('x', rawPage(3, [[8, v2(2, PLAIN, { nulls: 1, levels: [0x17, 0, 0, 0, 0, 0, 0, 4, 0x40] })]], [3, 2, 5, 0, 0, 0]), { repetition_type: 'OPTIONAL' })], 2),
+    'PQT-001', /levels that do not fit/],
+  // The decoder reads these indexes in another place than those of a number.
+  ['a dictionary of true and false', fileOf([cell('x', rawPage(0, [[5, v1(2, RLE_DICTIONARY)]], [1, 4, 1, 0, ...HUGE, 1]), { type: 'BOOLEAN' })], 2),
+    'CRL-008', /a dictionary of BOOLEAN/],
+  ['a page with fewer bytes than its values need', fileOf([cell('x', [...rawPage(0, [[5, v1(1, PLAIN)]], [1, 0]), ...rawPage(0, [[5, v1(1, PLAIN)]], [1, 0, 0, 0])])], 2),
+    'PQT-001', /does not have the bytes of its values/],
+  ['a decimal, which takes a time that grows with the square of its length', fileOf([cell('x', two, { ...text, converted_type: 'DECIMAL' })], 2),
+    'CRL-008', /a DECIMAL/],
+  ['a schema that counts its columns wrong', fileOf([cell('a', tooLong, text), cell('b', two)], 2, (m) => { m.schema[0].num_children = 1; }),
+    'PQT-001', /the schema says it has 1 columns, it lists 2/],
+  // Nothing before the decoder sees these two, so what it does has to become a finding.
+  ['a page the decoder stops in too early', fileOf([cell('x', rawPage(3, [[8, v2(2, PLAIN, { nulls: 1 })]], [1, 0, 0, 0]))], 2), 'PQT-001', /gives 1 values/],
+  ['runs of true and false', fileOf([cell('x', rawPage(0, [[5, v1(2, RLE)]], [6, 0, 0, 0, ...HUGE, 1]), { type: 'BOOLEAN' })], 2),
+    'CRL-008', /the encoding RLE/],
+  ['a page header of 70 kB', fileOf([cell('x', rawPage(0, [[5, v1(2, PLAIN)], [6, [0x18, 0xf0, 0xa2, 4, ...Array(70_000).fill(0), 0]]], [1, 0, 0, 0, 2, 0, 0, 0]))], 2),
+    'CRL-008', /a page header of \d+ bytes/],
+  ['a value the decoder stops at', fileOf([cell('a', tooLong, text), cell('b', tooLong, text)], 2), 'PQT-001', /Invalid typed array length/],
+]) {
+  test(`${name} is a finding and not the end of the process`, (t) => {
+    // This allocates nothing, so a guard that is gone is seen before the decoder runs.
+    if (!name.includes('the decoder stops')) assert.throws(() => guard(file), says);
+    refused(t, file, rule, says);
+  });
+}
+
+test('many columns with the same small pages are a limit before they are rows', (t) => {
+  const page = rawPage(0, [[5, v1(100_000, RLE_DICTIONARY)]], [1, ...number(100_000), 1]);
+  const shared = [...rawPage(2, [[7, dictionary(2)]], [1, 0, 0, 0, 2, 0, 0, 0]), ...page];
+  const file = fileOf(Array.from({ length: 1000 }, (_, i) => cell(`c${i}`, shared)), 100_000);
+  assert.ok(file.length < 100_000);
+  assert.throws(() => guard(file), /more than 1000000 cells/);
+  refused(t, file, 'CRL-008', /more than 1000000 cells/);
+});
+
+test('page headers count for the limit of the bytes', () => {
+  // 60 bytes of header for no value. All columns point at the same bytes.
+  const padded = (count, body) => rawPage(0, [[5, [...v1(count, PLAIN).slice(0, -1), 0x1c, 0x18, 40, ...Array(40).fill(0), 0, 0]]], body);
+  const page = [...Array.from({ length: 50 }, () => padded(0, [])).flat(), ...two];
+  const file = fileOf(Array.from({ length: 20 }, (_, i) => cell(`c${i}`, page)), 2);
+  assert.doesNotThrow(() => guard(file, { ...LIMITS, unpackedBytes: 80_000 }));
+  assert.throws(() => guard(file, { ...LIMITS, unpackedBytes: 40_000 }), /unpack to more than/);
+});
+
+test('a nested column is a limit of the tool, not a wrong count of columns', () => {
+  const file = fileOf([cell('x', two)], 2, (m) => { m.schema = [{ name: 'telemetry', num_children: 1 }, { name: 'g', num_children: 1, repetition_type: 'REQUIRED' }, m.schema[1]]; m.row_groups[0].columns[0].meta_data.path_in_schema = ['g', 'x']; });
+  assert.throws(() => guard(file), (e) => e instanceof TooLarge && /nested/.test(e.message));
+});
+
+test('pages of our own are read as they are', async () => {
+  const dict = rawPage(2, [[7, dictionary(2)]], [7, 0, 0, 0, 9, 0, 0, 0]);
+  const file = fileOf([
+    cell('plain', two),
+    cell('v2', rawPage(3, [[8, v2(2, PLAIN)]], [1, 0, 0, 0, 2, 0, 0, 0])),
+    cell('gap', rawPage(3, [[8, v2(2, PLAIN, { nulls: 1, levels: 2 })]], [3, 2, 5, 0, 0, 0]), { repetition_type: 'OPTIONAL' }),
+    cell('index', [...dict, ...rawPage(0, [[5, v1(1, RLE_DICTIONARY)]], [1, 2, 1]), ...rawPage(0, [[5, v1(1, RLE_DICTIONARY)]], [1, 2, 0])]),
+    cell('__proto__', two),
+  ], 2);
+  const bytes = new Uint8Array(file);
+  const { raw, rows } = await readRows(bytes, parquetMetadata(bytes, { geoparquet: false }));
+  for (const got of [raw, rows]) {
+    assert.deepEqual(Object.entries(got), [['plain', [1, 2]], ['v2', [1, 2]], ['gap', [null, 5]], ['index', [9, 7]], ['__proto__', [1, 2]]]);
+  }
+});
 
 test('a footer with a number of a million bytes or a million levels takes no time', () => {
   const view = (bytes) => new DataView(Uint8Array.from(bytes).buffer);

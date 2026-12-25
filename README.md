@@ -47,8 +47,8 @@ Use deep mode when you need to know these. A file with another board template th
 `OST-PQT-015`. Its columns are compared with the column registry only, in both modes.
 
 Board files are small, about 7 to 14 kB, and more than half of that is the footer. So header mode saves only about a
-third of the bytes on such a store. It saves much more on larger files. Use deep mode for a daily check, and header mode with `--max-files` for a quick look, such as in a
-pull request.
+third of the bytes on such a store. It saves much more on larger files. Use deep mode for a daily check, and header mode
+with `--max-files` for a quick look, such as in a pull request.
 
 ## Exit code and report
 
@@ -60,8 +60,9 @@ pull request.
 
 These give `incomplete`. None of them can be lowered with `--severity`.
 
-- `OST-CRL-001`, a read failed. HTTP 403 and 429 count as failed reads. Amazon S3 also answers 403 for a missing object
-  when a reader may not list the bucket, so a missing file on such a store gives `incomplete` and not `fail`.
+- `OST-CRL-001`, a read failed. HTTP 403 and 429 count as failed reads, except for a listing that is refused. Amazon S3
+  also answers 403 for a missing object when a reader may not list the bucket, so a missing file on such a store gives
+  `incomplete` and not `fail`.
 - `OST-CRL-002` and `OST-CRL-008`, a limit of the tool was met. That says nothing bad about the store.
 - `OST-CRL-009`, there was nothing to check, no Thing or a Thing with no data file.
 - `OST-CRL-010`, a check stopped on a value it did not expect.
@@ -84,7 +85,8 @@ node bin/cli.mjs --severity OST-FIL-001=warning path/to/store
 ```
 
 `severity_changes` in the report names each changed rule with its default, also when it has no finding.
-`OST-CRL-001` and `OST-CRL-002` cannot change, since they say that the run is not complete.
+`OST-CRL-001`, `OST-CRL-002`, `OST-CRL-008`, `OST-CRL-009`, `OST-CRL-010` and `OST-CRL-011` cannot change, since they
+say that the run is not complete.
 
 ## How it finds the files
 
@@ -92,8 +94,12 @@ node bin/cli.mjs --severity OST-FIL-001=warning path/to/store
 - On the web it follows the links, from the root to the Collection, the year Catalog, the month Catalog and the File Item.
 - The Collection names its S3 store in `partition:glob` and `storage:schemes`. When that is the place it was read from,
   the tool also asks for an anonymous listing. Only a listing shows a file that no Catalog links. `--no-list` turns it off.
-- A store may refuse a listing, and then the report has `OST-CRL-004`. A listing that fails or is cut is a failed read.
- - `OST-LNK-005` then warns when the month Catalogs look stale.
+- A store may refuse a listing. HTTP 401, 403, 404, 405, 410 or 501 on the first page of a listing counts as a refusal
+  and not as a failed read, although 401, 403, 405 and 501 for any other object is one. The report then has the info
+  `OST-CRL-004`, and the run can still pass on what the documents link. A file that no Catalog links stays unseen. So
+  look for that info when a pass has to cover every file.
+- Without a listing, `OST-LNK-005` warns when the month Catalogs look stale.
+- A listing that fails in another way, is refused after its first page or is cut is a failed read, `OST-CRL-001`.
 
 ## Safety
 
@@ -105,14 +111,18 @@ node bin/cli.mjs --severity OST-FIL-001=warning path/to/store
   still lead to a private address, so do not run it on hostile links inside a network that trusts it.
 - In a local folder a symbolic link is never followed and only regular files are opened. The folder you name can be a link.
 - Each read and the run have limits on size, time and redirects. The sizes inside a Parquet file are compared with its
-  bytes and with a limit before anything is allocated.
+  bytes and with a limit before anything is allocated. A file of more than 1,000,000 cells, its rows times its columns,
+  is not read in deep mode.
+- A README.md or AGENTS.md of more than 256 kB, a document with a list of more than 10,000 entries, and one with more
+  than 1000 columns are not checked. Like every limit of one file they give `OST-CRL-008`.
 - A document that is not JSON is reported with a position and never with its text.
 - Text of a store is cleaned of control characters before it is printed.
 
 ## What the tool does not read
 
 The boards write LZ4_RAW pages with PLAIN values. Deep mode reads LZ4_RAW and uncompressed pages, with PLAIN or
-dictionary values. Another codec, encoding or a nested column gives `OST-CRL-008` and so `incomplete`, not a fault.
+dictionary values. Another codec or encoding, a dictionary of BOOLEAN, a DECIMAL and a nested column give `OST-CRL-008`
+and so `incomplete`, not a fault. Two columns of one name are a fault, `OST-PQT-001`, since the rows cannot be told apart.
 
 ## What a pass proves
 

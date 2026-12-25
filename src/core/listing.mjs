@@ -28,11 +28,12 @@ const field = (xml, name) => {
 
 export const parsePage = (xml) => {
   if (!xml.includes('<ListBucketResult')) throw new Unread('the answer is not an S3 listing');
+  // IsTruncated comes before the entries, so only the last tag shows that all of them are there.
+  if (!xml.trimEnd().endsWith('</ListBucketResult>')) throw new Unread('the listing is cut before its end');
   const objects = blocks(xml, 'Contents')
-    .map((entry) => ({ key: field(entry, 'Key'), size: Number(field(entry, 'Size')) }))
-    .filter(({ key }) => key !== undefined);
-  const folders = blocks(xml, 'CommonPrefixes').map((entry) => field(entry, 'Prefix'))
-    .filter((name) => name !== undefined);
+    .map((entry) => ({ key: field(entry, 'Key'), size: Number(field(entry, 'Size')) }));
+  const folders = blocks(xml, 'CommonPrefixes').map((entry) => field(entry, 'Prefix'));
+  if (objects.some(({ key }) => key === undefined) || folders.includes(undefined)) throw new Unread('an entry of the listing has no name');
   // A page that does not say whether it is the last one, or names no next page, is not a complete listing.
   const more = field(xml, 'IsTruncated');
   const next = field(xml, 'NextContinuationToken');

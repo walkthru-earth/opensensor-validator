@@ -32,7 +32,8 @@ export const makeSpec = ({ pin, checks, canonical, portolan, schemas }) => {
     canonical,
     // STAC 1.1.0 core and every pinned extension. unknown lists the extensions no pin covers.
     stac: (doc) => {
-      const named = Array.isArray(doc.stac_extensions) ? doc.stac_extensions.filter((u) => typeof u === 'string' && !own.has(u)) : [];
+      // Each one once, since a document can name the same extension any number of times.
+      const named = Array.isArray(doc.stac_extensions) ? [...new Set(doc.stac_extensions)].filter((u) => typeof u === 'string' && !own.has(u)) : [];
       const unknown = named.filter((url) => !Object.hasOwn(pin.schemas, url));
       const errors = [CORE[doc.type], ...named.filter((url) => Object.hasOwn(pin.schemas, url))].flatMap((url) => run(url, doc));
       return { errors, unknown };

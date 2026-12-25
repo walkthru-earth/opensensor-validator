@@ -36,6 +36,10 @@ A command and a library that check an OpenSensor store. Read [README.md](README.
 - Run every check on a document inside `attempt`, so a throw is a finding on that document and hides nothing else.
 - Put a value of a document into a message with `show`, never in a bare template string. It can throw there.
 - hyparquet trusts the counts in a file. A new codec or encoding needs its check in `src/core/pages.mjs` first.
+- Read columns with `readColumn` of hyparquet and never with `parquetReadObjects`. That one can drop a promise, and when
+  it fails the process ends without a report.
+- The time limit of a run cannot stop work that does not wait for a read. So a check whose time grows with the square of
+  its input needs a limit on the input.
 - A new option is documented in README.md. An unknown one is refused.
 - A caller can change a severity but never switch a rule off, and the report always names the change.
 - The tool never writes to a store.

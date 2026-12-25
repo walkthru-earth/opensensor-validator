@@ -2,6 +2,7 @@
 import { NoListing, NotAFile, Stopped, TooLarge, Unread } from './http.mjs';
 import { checkFooter, checkRows, compareItem, compareRows, isBox, itemWanted, templateDigestOf } from './file.mjs';
 import { listThing, listingOf } from './listing.mjs';
+import { MAX_COLUMNS } from './pages.mjs';
 import { readFooter, readRows, summaryOf } from './parquet.mjs';
 import { show } from './report.mjs';
 
@@ -58,6 +59,19 @@ const parseError = (e) => {
   return /end of JSON/.test(e.message) ? 'it is not JSON, it ends too early' : 'it is not JSON';
 };
 
+// A month Catalog links at most a few thousand files. The checks of a list can take a time that grows with the square of
+// its length, and the limit on the time of a run cannot stop them.
+const MAX_LIST = 10_000;
+const checkLists = (doc) => {
+  // No recursion, since a document can nest deeper than the stack.
+  const left = [doc];
+  while (left.length > 0) {
+    const value = left.pop();
+    if (Array.isArray(value) && value.length > MAX_LIST) throw new TooLarge(`it has a list of more than ${MAX_LIST} entries`);
+    if (value !== null && typeof value === 'object') for (const inner of Object.values(value)) left.push(inner);
+  }
+};
+
 // Reads one STAC document and runs the checks that need only itself. null means missing, undefined means not usable.
 export const readDocument = async (run, store, path, kind) => {
   const label = store.label(path);
@@ -76,6 +90,11 @@ export const readDocument = async (run, store, path, kind) => {
       report.add('DOC-001', label, `its type is not ${TYPES[kind]}`, { expected: TYPES[kind], actual: parsed?.type ?? null });
       return undefined;
     }
+    checkLists(parsed);
+    // The checks compare the columns with each other and search the README for each one. Any entry counts, with a name or
+    // not, and a text has a length too.
+    const columns = [parsed.item_assets?.data, parsed.assets?.data].map((data) => data?.['table:columns']);
+    if (columns.some((list) => list?.length > MAX_COLUMNS)) throw new TooLarge(`it has more than ${MAX_COLUMNS} columns`);
     return parsed;
   });
   if (!doc) return doc;
@@ -96,7 +115,7 @@ export const checkMarkdown = async (run, store, folder, doc) => {
   for (const [name, section] of [['README.md', 'Readme'], ['AGENTS.md', 'Agents']]) {
     const label = store.label(folder + name);
     await attempt(run, label, undefined, async () => {
-      const bytes = await store.get(folder + name);
+      const bytes = await store.get(folder + name, run.options.limits.markdownBytes);
       if (bytes === null) {
         run.report.add('FIL-002', label, 'it is not in the store');
         return;
@@ -233,7 +252,7 @@ const checkPair = async (run, store, stem, { listed, linked, hint }) => {
   const dataLabel = store.label(dataPath);
   const hasItem = listed ? listed.items.has(stem) : linked.has(stem);
   const hasData = listed ? listed.data.has(stem) : undefined;
-  const pair = { stem, item: undefined, facts: undefined };
+  const pair = { stem, hasItem, item: undefined, facts: undefined };
   if (hasItem) {
     const item = await readDocument(run, store, itemPath, 'item');
     if (item === null) {
@@ -337,6 +356,9 @@ const checkSeries = ({ report, spec, collection }, store, pairs) => {
   const digest = templateDigestOf(collection);
   if (ready.length === 0 || digest === undefined) return;
   const newest = spec.canonical.latestFile(ready.map((p) => ({ name: p.stem.slice(p.stem.lastIndexOf('/') + 1), window: p.facts.slot, end: p.facts.end, facts: p.facts })));
+  // A newer file can name a newer template, so without it nothing is known about the link.
+  const unread = (p) => !p.facts?.footer || p.facts.end === undefined || (p.hasItem && !p.item);
+  if (pairs.some((p) => slotOf(p.stem) >= newest.facts.slot && unread(p))) return;
   const want = newest.facts.footer.template.sha256;
   if (want !== digest) report.add('COL-008', store.label('collection.json'), `the newest file is ${newest.facts.path}`, { expected: want, actual: digest });
 };
