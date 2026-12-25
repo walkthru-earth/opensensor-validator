@@ -44,3 +44,42 @@ A command and a library that check an OpenSensor store. Read [README.md](README.
 npm test
 node bin/cli.mjs --mode deep test/fixtures/store
 ```
+
+## Ecosystem
+
+This repo is one part of OpenSensor. Read this before a change that crosses a repo boundary.
+
+```mermaid
+flowchart LR
+  FW["opensensor-space-firmware<br/>boards write Parquet and STAC"] --> STORE[("object store<br/>one prefix per Thing")]
+  APP["opensensor-space-mobile<br/>setup, sync, upload target"] --> FW
+  SPEC["stac-opensensor<br/>the contract"] -.-> FW
+  SPEC -.-> VAL
+  SPEC -.-> REG
+  STORE --> REG["opensensor-registry<br/>one file per Thing, daily Catalog and page"]
+  VAL["opensensor-validator<br/>checks a store"] --> REG
+  APP -. "registration form" .-> INTAKE["intake Worker<br/>in opensensor-registry"]
+  INTAKE --> REG
+  AUTH["sveltia-cms-auth<br/>sign in for the CMS form"] --> REG
+  REG --> DASH["opensensor-space<br/>dashboard"]
+```
+
+| Repo | Role | Depends on |
+| --- | --- | --- |
+| `opensensor-space-firmware` | Boards write `thing=<uuid>/year=/month=/day=/data_HHMM` Parquet, a STAC File Item per file and one Collection per Thing | `stac-opensensor` |
+| `opensensor-space-mobile` | Phone app. Sets up a Thing, syncs files, sets the upload target, opens the registration form | firmware wire contract, intake API |
+| `stac-opensensor` | The spec, schemas and column list. Always use a pinned commit, the published schema pages can be older | none |
+| `opensensor-registry` | `things/<uuid>.yaml` entries, the entry check, the daily build of the Catalog and page, the Sveltia form under `admin/`, the no-account intake under `intake/` | spec, validator, sign in worker |
+| `opensensor-validator` | Checks STAC documents, links and Parquet footers of a store. Rules have the prefix `OST-` | spec |
+| `sveltia-cms-auth` | Cloudflare Worker for GitHub sign in from the CMS form | none |
+| `opensensor-space` | Public dashboard | registry output |
+
+Rules that hold in every repo.
+
+- Providers are GitHub, the Cloudflare free tier and the object store. Add no other service.
+- One scheduled run a day on GitHub runners.
+- The spec is the contract. A change that another repo can observe starts there.
+- No backward compatibility yet. Change a contract in all its consumers together.
+- No secret values, no real email addresses and no detail about a weakness of a live service in any repo, issue or pull request.
+- Every change is a branch and a pull request. The owner's open tasks are in `opensensor-space-firmware` issue 333.
+- No long dashes, colons or semicolons in prose. Plain words.
