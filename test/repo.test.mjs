@@ -99,6 +99,17 @@ test('vendor/ has the digests of spec.json', () => {
   execFileSync(process.execPath, [join(root, 'scripts/vendor.mjs'), '--check']);
 });
 
+test('every vendored schema has its licence text and its notice', () => {
+  const notices = text('THIRD_PARTY_NOTICES.md');
+  const { schemas, licenses } = JSON.parse(text('spec.json'));
+  for (const name of Object.keys(licenses)) {
+    assert.match(text(`vendor/licenses/${name}`), /Apache License|MIT License/);
+    assert.ok(notices.includes(`vendor/licenses/${name}`), name);
+  }
+  for (const host of new Set(Object.keys(schemas).map((url) => new URL(url).host))) assert.ok(notices.includes(`\`${host}/`), host);
+  for (const name of Object.keys({ ...pkg.dependencies, ...pkg.devDependencies })) assert.ok(notices.includes(`| ${name} |`) || notices.includes(`| ${name}, tests only |`), name);
+});
+
 test('the core imports nothing of Node, so it can run in a browser', () => {
   for (const name of readdirSync(join(root, 'src/core'))) assert.doesNotMatch(text(`src/core/${name}`), /from 'node:|\bprocess\.|\bBuffer\b/, name);
 });
