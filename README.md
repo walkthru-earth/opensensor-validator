@@ -15,6 +15,7 @@ The name is a working name. It is in `package.json`, and in the titles of the do
 ## Run it
 
 It needs Node 24 and nothing else. There is no service, no account and no key.
+The tests run on Node 22 and 24 for every pull request. Only Node 24 is supported.
 
 ```bash
 npm ci --ignore-scripts

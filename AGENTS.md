@@ -4,6 +4,7 @@ A command and a library that check an OpenSensor store. Read [README.md](README.
 
 | Path | What |
 | --- | --- |
+| `.github/workflows/test.yml` | The tests on Node 22 and 24, for each pull request and each push to main |
 | `spec.json` | The only pin of stac-opensensor and of the STAC schemas, each file with its SHA-256 |
 | `vendor/` | Those files, byte for byte. Never edit them. `npm run vendor -- --check` compares them |
 | `src/core/rules.mjs` | The rule table. `npm run rules` writes RULES.md from it |
