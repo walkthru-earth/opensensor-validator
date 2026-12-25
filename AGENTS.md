@@ -1,0 +1,45 @@
+# Agent map for opensensor-validator
+
+A command and a library that check an OpenSensor store. Read [README.md](README.md) first, then [RULES.md](RULES.md).
+
+| Path | What |
+| --- | --- |
+| `spec.json` | The only pin of stac-opensensor and of the STAC schemas, each file with its SHA-256 |
+| `vendor/` | Those files, byte for byte. Never edit them. `npm run vendor -- --check` compares them |
+| `src/core/rules.mjs` | The rule table. `npm run rules` writes RULES.md from it |
+| `src/core/validate.mjs` | The entry points, the options and the root Catalog |
+| `src/core/thing.mjs` | One Thing, its Catalogs, its files and the files against each other |
+| `src/core/file.mjs` | One data file and its File Item, footer first, then rows |
+| `src/core/parquet.mjs` | Footer and rows through hyparquet |
+| `src/core/http.mjs`, `src/core/listing.mjs` | Web reads with limits, and the anonymous S3 listing |
+| `src/core/report.mjs` | Findings, the report, the text output |
+| `src/node/` | The local folder and the loader of `vendor/` |
+| `schema/report.schema.json` | The contract of the JSON report |
+| `test/rules.test.mjs` | One broken store per case, with the exact rules it must give |
+| `test/http.test.mjs` | The web side, with a stand-in for fetch |
+| `test/fixtures/` | Four real files of two boards, see its README.md |
+
+## Rules
+
+- Never write a second version of a check that stac-opensensor has. Call the vendored code. A new rule here joins
+  documents with files, or files with each other.
+- A severity follows the source. A MUST is an error. A thing the profile allows is a warning or an info. Read the source
+  before you add a rule, and name it in the table.
+- A rule id keeps its meaning for ever and is never used again. New rules get the next number of their group.
+- Every rule needs a test case, and the test fails without one. A case compares the exact set of rules.
+- `src/core/` imports nothing of Node.
+- Everything in a store is hostile. Text goes through `clean`, links are never followed freely, and reads have a limit.
+- Never report a store as bad because a read failed. That is `OST-CRL-001` and the result `incomplete`.
+- The tool never writes to a store.
+- The spec moves with `npm run vendor -- --commit <40 hex>`. opensensor-registry pins the same commit in its own
+  `spec.json`, so move both together. Never use the schemas published on github.io for the profile.
+- Dependencies have exact versions and a lock file. Few is better than many.
+- Update README.md, RULES.md and this file in the same change.
+- No keys, no signed URLs and no email addresses. Plain short English with no long dashes. Say what was not tested.
+
+## Before a commit
+
+```bash
+npm test
+node bin/cli.mjs --mode deep test/fixtures/store
+```
