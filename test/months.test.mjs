@@ -534,7 +534,7 @@ test('the kind of a document comes from its place and from the picture of the Co
     ['host', 'year=2026/README.md'], ['host', 'year=2026/month=12/catalog.json'], ['host', 'items.parquet'], ['thumbnail', 'map.png'],
     ['board', 'README.md'], ['board', 'collection.json'], ['board', 'year=2026/month=12/day=23/catalog.json'], ['board', 'x/catalog.json'], ['board', ''],
   ]) {
-    for (const base of ['', `${BASE}`]) {
+    for (const base of ['', `${BASE}`, 'boards/', 'a/b/']) {
       const report = new Report();
       for (const thing of things) {
         report.pictures.add(`${base}${thing}map.png`);

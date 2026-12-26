@@ -11,6 +11,8 @@ What a caller sees. The pinned commit of stac-opensensor is in `spec.json`.
   kind. So one rule can have up to 2000 findings of one kind.
 - `findings_left_out` is the number of findings that are not in the list. It is no longer the total less 1000. The shape of
   the report, the counts in `summary` and the result are as before.
+- This holds for a Thing in any folder below the root too, such as `boards/thing=<uuid>/`. The Catalogs, their guides and
+  `items.parquet` of such a Thing now have the kind `host` in `findings_left_out`. It was `board` before.
 
 ### Results that can differ for the same store
 
@@ -18,6 +20,8 @@ What a caller sees. The pinned commit of stac-opensensor is in `spec.json`.
   no longer gives `OST-NAM-004`, and it no longer makes `partial` true. An example is the Catalog that is left after an owner
   removed the files with a wrong date. Its Catalogs and names are now checked as without the two options, so a fault in them
   is seen. Without a listing nothing changes.
+- Such a folder keeps `OST-NAM-004` and `partial` when its Catalog still links a removed File Item and the read of that one
+  fails, also with the 403 that some stores answer for a missing object. `OST-CRL-001` then names the File Item.
 - `OST-SER-004` and `OST-COL-008` are judged as usual when such folders are all that is after the time of the run.
 - With `maxMonths` this costs at most 10 listing requests for each Thing, one for each folder of the future. At most 20
   Catalogs of such folders are checked for each Thing on the web. A folder that is over a limit, whose listing fails or that

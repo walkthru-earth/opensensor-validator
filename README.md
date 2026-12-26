@@ -104,6 +104,8 @@ day after the time of the run. It is a warning, since PROFILE.md has no MUST on 
 - On the web at most 20 Catalogs of such folders are checked for each Thing, with either option. A folder whose Catalogs
   would go over that keeps `OST-NAM-004`. So the finding on a folder is no proof that it holds a data file. A local folder has
   neither of the two limits.
+- The Catalog of such a folder can still link the removed File Items. When the store answers 403 for a missing object, or when
+  that read fails, the folder keeps `OST-NAM-004` and `partial` stays true, next to `OST-CRL-001` for the File Item.
 - Without a listing only a link can name them, and the text of the finding says so. The tool then asks whether the linked
   documents are there and checks nothing in them. A dead one is `OST-LNK-001`. It asks after all present files, the oldest
   link first, for at most 20 of each Thing together with the late reads below. A dead link beyond these has only

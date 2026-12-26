@@ -9,9 +9,10 @@ const MAX_FINDINGS = 1000;
 const MAX_FIRSTS = 1000;
 // What the catalog host writes, by its path in the folder of a Thing or of the store. PROFILE.md has the table.
 const HOST = /^(catalog\.json|items\.parquet|year=\d{4}\/(month=\d{2}\/)?(catalog\.json|README\.md|AGENTS\.md))$/;
-// The folder of a Thing, on this host or on another one. A path in a run on one Thing alone does not have it, and neither
-// does a root document. All paths without it count as one Thing.
-const THING = /^(?:https:\/\/.*?\/)?thing=[0-9a-f-]{36}\//;
+// The folder of a Thing. A label can have folders before it, for a Thing below the root, or the address of another host. The
+// first folder with such a name counts, since what is below it can be any name that the owner of that Thing gave a file.
+// A path in a run on one Thing alone does not have it, and neither does a root document. All paths without it count as one.
+const THING = /^(?:.*?\/)??thing=[0-9a-f-]{36}\//;
 // C0 and C1 controls, line separators and the marks that change the text direction.
 const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]+/g;
 export const clean = (value) => {

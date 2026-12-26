@@ -218,7 +218,7 @@ const thingAt = (i, base = '') => `${base}thing=c89980f8-6bf1-4f99-b7ac-${String
 const heldIn = (report, rule, thing) => report.findings.filter((f) => f.rule === `OST-${rule}` && f.path.startsWith(thing)).length;
 
 test('a Thing with very many findings hides no other Thing', () => {
-  for (const base of ['', 'https://example.org/x/']) {
+  for (const base of ['', 'https://example.org/x/', 'boards/']) {
     const report = new Report();
     const [first, second, third] = [1, 2, 3].map((i) => thingAt(i, base));
     // Warnings and infos come first, so the order of the list is not that of the calls.
@@ -277,6 +277,36 @@ test('a second Thing keeps its finding in a folder and on the web', async (t) =>
     assert.deepEqual([heldIn(alone, 'NAM-003', ''), alone.findings_left_out], [1000, { 'OST-NAM-003': { board: 100 } }]);
     for (const thing of [many, few]) for (const path of store.files().filter((p) => /\/x\d+$/.test(p) && p.startsWith(thing))) store.remove(path);
   }
+});
+
+test('a second Thing keeps its finding in a folder below the root', async (t) => {
+  const store = new Copy(t);
+  mkdirSync(store.at('boards'));
+  for (const thing of [EPAPER, CORES3]) {
+    renameSync(store.at(thing), store.at(`boards/${thing}`));
+    // Where the Collection says that it is listed.
+    store.write(`boards/${thing}/collection.json`, String(store.read(`boards/${thing}/collection.json`)).replaceAll(`${PREFIX}thing=`, `${PREFIX}boards/thing=`));
+  }
+  store.json('catalog.json', (d) => { for (const l of d.links) if (l.rel === 'child') l.href = l.href.replace('./', './boards/'); });
+  const { links } = JSON.parse(store.read('catalog.json'));
+  const [many, few] = links.filter((l) => l.rel === 'child').map((l) => l.href.slice(2, -'collection.json'.length));
+  for (let i = 0; i < 1100; i += 1) store.write(`${many}x${i}`, '');
+  for (let i = 0; i < 2; i += 1) store.write(`${few}x${i}`, '');
+  const report = await web(store, { mode: 'json' }, { pageSize: 1000 });
+  assert.deepEqual([heldIn(report, 'NAM-003', many), heldIn(report, 'NAM-003', few), report.findings_left_out], [1000, 1, { 'OST-NAM-003': { board: 101 } }]);
+});
+
+test('names inside a Thing are no other Things', () => {
+  const report = new Report();
+  // The owner of the first Thing can give its files any name. These must not use the places of the other Things.
+  for (let i = 0; i < 3000; i += 1) report.add('NAM-003', `${thingAt(0)}${thingAt(i)}x`, 'x');
+  report.add('NAM-003', `${thingAt(1)}x`, 'x');
+  const done = report.finish({});
+  assert.deepEqual([done.findings.length, heldIn(done, 'NAM-003', thingAt(1)), done.findings_left_out], [1001, 1, { 'OST-NAM-003': { board: 2000 } }]);
+});
+
+test('the Thing of a very long path is found in no time', () => {
+  for (const part of ['/', 'a/', 'a', 'thing=', `thing=${'a'.repeat(35)}x/`]) quick(1000, () => new Report().add('NAM-003', part.repeat(1e6 / part.length), 'x'));
 });
 
 // Nothing to check
