@@ -195,6 +195,16 @@ test('a folder out of place that is not listed in full takes no field away', asy
   assert.deepEqual([marked(report).length, report.listing], [2, true]);
 });
 
+test('the stop after ten years with no month takes no field away, since the month of the file was listed', async () => {
+  const store = new Months(['year=2026/month=12', 'year=2010/month=05']);
+  store.remove('year=2026/month=12/day=23/data_0000.');
+  // With a listing only a folder counts as a year, so these have a file and no month.
+  for (let year = 2025; year > 2010; year -= 1) store.set(`year=${year}/README.md`, 'x');
+  const report = await check(missingAs(store, 403), { target: THING, mode: 'json', maxMonths: 3 });
+  assert.ok(report.findings.some((f) => f.rule === 'OST-CRL-008' && /older years were not looked at/.test(f.message)));
+  assert.deepEqual(marked(report), ['CRL-001 year=2026/month=12/day=23/data_0000.json', 'CRL-001 year=2026/month=12/day=23/data_0000.parquet']);
+});
+
 test('no other finding about a file that is not in the listing has the field', async (t) => {
   // A year Catalog that is gone.
   const months = new Months(monthsBack('2026-12', 1));

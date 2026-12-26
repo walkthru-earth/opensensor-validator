@@ -98,8 +98,9 @@ gives no answer, also when a store says 403 for a missing object. These findings
 
 A finding without it says nothing about the listing. There is none without a listing, when a part of the listing of the
 Thing failed or met a limit, or when the run stopped before all of it was read. With `--max-months` a full listing is that
-of the months that were checked. A folder that is no year and no month does not count for that when only a part of it was
-looked at, since no File Item belongs there. A local folder never gives the field. A file can also have come after the
+of the months that were checked. It is still full when older years were not looked at, since the month of the file was
+listed. A folder that is no year and no month does not count when only a part of it was looked at, since no File Item
+belongs there. A local folder never gives the field. A file can also have come after the
 listing, so the field does not prove that the file is missing. It changes neither the severity nor the result.
 
 `--json` prints the report and `--output <file>` writes it. Its schema is
