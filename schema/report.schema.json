@@ -89,7 +89,8 @@
           "path": { "description": "Relative to the target, or a full URL for a Thing on another host.", "type": "string" },
           "message": { "type": "string" },
           "expected": { "type": ["string", "number", "boolean", "null"] },
-          "actual": { "type": ["string", "number", "boolean", "null"] }
+          "actual": { "type": ["string", "number", "boolean", "null"] },
+          "listed": { "description": "Only ever false. The anonymous listing of the Thing was read in full and does not have the file that the finding is about. It is set for OST-CRL-001 on a File Item that a month Catalog links, on the data file of such an Item and on the File Item of a listed data file, and for the OST-CRL-008 that names the first of the linked documents that were not read. Without it nothing is known about the listing.", "const": false }
         }
       }
     }

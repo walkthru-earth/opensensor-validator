@@ -88,6 +88,20 @@ rule and kind, such as `{ "OST-DOC-001": { "host": 12 } }`. In v0.1.0 it was one
 for the rule alone. The counts in `summary` and the result take in all of them, so use those and not the length of
 `findings`.
 
+A finding can have `listed`, which is only ever `false`. The anonymous listing of the Thing was then read in full and does
+not have the file that the finding is about. So a caller can tell a stale link or a lost File Item from a listed file that
+gives no answer, also when a store says 403 for a missing object. These findings can have it.
+
+- `OST-CRL-001` on a File Item that a month Catalog links, and on the data file of such an Item.
+- `OST-CRL-001` on the File Item of a listed data file.
+- The `OST-CRL-008` that names the first of the linked documents that were not read.
+
+A finding without it says nothing about the listing. There is none without a listing, when a part of the listing of the
+Thing failed or met a limit, or when the run stopped before all of it was read. With `--max-months` a full listing is that
+of the months that were checked. A folder that is no year and no month does not count for that when only a part of it was
+looked at, since no File Item belongs there. A local folder never gives the field. A file can also have come after the
+listing, so the field does not prove that the file is missing. It changes neither the severity nor the result.
+
 `--json` prints the report and `--output <file>` writes it. Its schema is
 [schema/report.schema.json](schema/report.schema.json).
 

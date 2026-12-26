@@ -4,6 +4,11 @@ What a caller sees. The pinned commit of stac-opensensor is in `spec.json`.
 
 ## Unreleased
 
+- A finding can have the new member `listed`, which is only ever `false`. A full listing of the Thing then does not have the
+  file that the finding is about. `OST-CRL-001` has it for a File Item that a month Catalog links, for the data file of
+  such an Item and for the File Item of a listed data file. The `OST-CRL-008` that names the first of the linked
+  documents that were not read has it too. The rules, the severities, the counts and the result stay as they were. A copy
+  of `report.schema.json` needs an update, since the old one allows no new member in a finding.
 - When the last read of the Collection fails, `OST-COL-003`, `OST-COL-004`, `OST-COL-005` and `OST-COL-008` are no longer
   decided by the read before it. A fault that the failed read could explain gives `OST-CRL-008` at the Collection, which
   says that the extent or the template was not judged. The run is not complete. When the last Collection is over a limit of
