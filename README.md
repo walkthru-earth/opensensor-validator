@@ -124,6 +124,8 @@ say that the run is not complete.
 - On the web it follows the links, from the root to the Collection, the year Catalog, the month Catalog and the File Item.
 - The Collection names its S3 store in `partition:glob` and `storage:schemes`. When that is the place it was read from,
   the tool also asks for an anonymous listing. Only a listing shows a file that no Catalog links. `--no-list` turns it off.
+  The glob holds the S3 key as it is and an address has escapes, so the glob `x#y` fits the address `x%23y` and the glob
+  `x%23y` does not. An address with `%2F` inside the key gets no listing.
 - A store may refuse a listing. HTTP 401, 403, 404, 405, 410 or 501 on the first page of a listing counts as a refusal
   and not as a failed read, although 401, 403, 405 and 501 for any other object is one. The report then has the info
   `OST-CRL-004`, and the run can still pass on what the documents link. A file that no Catalog links stays unseen. So
