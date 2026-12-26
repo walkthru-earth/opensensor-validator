@@ -36,13 +36,14 @@ export const pool = async (items, size, work) => {
 
 // Runs one piece of work on one object, and gives undefined when it did not end. Whatever goes wrong becomes a finding
 // on that object, so the other objects are still checked. rule is given where a throw means that the object is broken,
-// as for a Parquet file. Elsewhere a throw is a gap of the tool, and CRL-010 makes the run incomplete.
-export const attempt = async ({ report, options }, label, rule, work) => {
+// as for a Parquet file. Elsewhere a throw is a gap of the tool, and CRL-010 makes the run incomplete. isUnlisted is that of
+// unlisted, for a file that the listing does not have.
+export const attempt = async ({ report, options }, label, rule, work, isUnlisted) => {
   try {
     return await work();
   } catch (e) {
     if (e instanceof Stopped || options.signal?.aborted) throw e;
-    if (e instanceof Unread) report.add('CRL-001', label, e.message);
+    if (e instanceof Unread) report.add('CRL-001', label, e.message, { isUnlisted });
     else if (e instanceof TooLarge) report.add('CRL-008', label, e.message);
     else if (e instanceof NotAFile) report.add('CRL-011', label, e.message);
     else if (e instanceof NoListing) report.add('CRL-004', label, e.message);
@@ -51,6 +52,11 @@ export const attempt = async ({ report, options }, label, rule, work) => {
     return undefined;
   }
 };
+
+// For a finding about a file that the listing of this Thing does not have. The answer comes at the end of the run, since a
+// later part of the listing can still fail. A local folder has no listing that a store gave, and its list leaves out what is
+// behind a symbolic link.
+const unlisted = (run, store) => (store.local ? undefined : () => run.listed.has(store));
 
 // Never the text of the parser, since it quotes the document.
 const parseError = (e) => {
@@ -61,7 +67,7 @@ const parseError = (e) => {
 };
 
 // Reads one STAC document and runs the checks that need only itself. null means missing, undefined means not usable.
-export const readDocument = async (run, store, path, kind) => {
+export const readDocument = async (run, store, path, kind, isUnlisted) => {
   const label = store.label(path);
   const { report, spec } = run;
   let large = false;
@@ -85,7 +91,7 @@ export const readDocument = async (run, store, path, kind) => {
     const columns = [parsed.item_assets?.data, parsed.assets?.data].map((data) => data?.['table:columns']);
     if (columns.some((list) => list?.length > MAX_COLUMNS)) throw new TooLarge(`it has more than ${MAX_COLUMNS} columns`);
     return parsed;
-  });
+  }, isUnlisted);
   if (!doc) return doc;
   await attempt(run, label, undefined, () => {
     const { errors, unknown } = spec.stac(doc, large);
@@ -166,17 +172,21 @@ const isDate = (y, m, d) => {
   return date.getUTCFullYear() === Number(y) && date.getUTCMonth() === Number(m) - 1 && date.getUTCDate() === Number(d);
 };
 
-// Sorts the listed objects into Items and data files, and reports names that are not part of the layout.
+// Sorts the listed objects into Items and data files, and reports names that are not part of the layout. A Catalog can link
+// a File Item in a folder that is no date, so undated keeps what the listing has there.
 const sortFiles = ({ report, names }, store, paths) => {
   const items = new Set();
   const data = new Set();
+  const undated = new Set();
   for (const path of paths) {
     const label = store.label(path);
     const day = DAY.exec(path);
     if (day) {
       const name = names.exec(day[4]);
-      if (!isDate(day[1], day[2], day[3])) report.add('NAM-002', label, 'the folder is not a date');
-      else if (!name) report.add('NAM-001', label, 'readers of the partition glob still read it when it ends in .parquet');
+      if (!isDate(day[1], day[2], day[3])) {
+        report.add('NAM-002', label, 'the folder is not a date');
+        undated.add(path);
+      } else if (!name) report.add('NAM-001', label, 'readers of the partition glob still read it when it ends in .parquet');
       else (day[4].endsWith('.json') ? items : data).add(path.slice(0, path.lastIndexOf('.')));
     } else if (/^year=/.test(path) && /\.(parquet|json)$/.test(path) && !path.endsWith('/catalog.json')) {
       report.add('NAM-002', label, 'it is not in a year=YYYY/month=MM/day=DD folder');
@@ -184,7 +194,7 @@ const sortFiles = ({ report, names }, store, paths) => {
       report.add('NAM-003', label, 'nothing in the profile names it');
     }
   }
-  return { items, data };
+  return { items, data, undated };
 };
 
 // Reads the Catalog of a year or month folder. isLinked is undefined when the parent could not be read, and then nothing
@@ -217,9 +227,9 @@ const linkedItems = ({ names }, monthDoc, month) => {
 };
 
 // The links of a month Catalog against the listing. items has at least the Items of this month, and stems are those. gone
-// gets the Items that the listing does not have.
-const compareLinks = ({ report }, store, month, mine, items, stems, gone) => {
-  for (const stem of mine) if (!items.has(stem)) gone.push({ path: `${stem}.json`, kind: 'item', message: `${month}/catalog.json links it and it is not in the store` });
+// gets the Items that are not there. undated is that of the listing, so these can be in it after all.
+const compareLinks = ({ report }, store, month, mine, { items, undated }, stems, gone) => {
+  for (const stem of mine) if (!items.has(stem)) gone.push({ path: `${stem}.json`, kind: 'item', undated, message: `${month}/catalog.json links it and it is not in the store` });
   for (const stem of stems) if (!mine.has(stem)) report.add('LNK-002', store.label(`${stem}.json`), `${month}/catalog.json does not link it`);
 };
 
@@ -248,7 +258,7 @@ const walkCatalogs = async (run, store, collection, listed) => {
       if (!monthDoc) continue;
       const mine = linkedItems(run, monthDoc, month);
       for (const stem of mine) linked.add(stem);
-      if (listed) compareLinks(run, store, month, mine, listed.items, byMonth.get(month) ?? [], gone);
+      if (listed) compareLinks(run, store, month, mine, listed, byMonth.get(month) ?? [], gone);
     }
   }
   return { linked, gone, opened };
@@ -275,7 +285,8 @@ const addItem = async (run, store, pair, item) => {
   await attempt(run, store.label(`${pair.stem}.json`), undefined, () => checkItem(run, store, pair.stem, item));
 };
 
-// One Item and its data file. late has the Item as { doc } when it was read before and the listing has neither of the two.
+// One Item and its data file. late has the Item as { doc, isUnlisted } when it was read before and the listing has neither of
+// the two. isUnlisted is then for the data file.
 const checkPair = async (run, store, stem, { listed, linked, hint, late }) => {
   const { report, options } = run;
   const itemPath = `${stem}.json`;
@@ -302,7 +313,7 @@ const checkPair = async (run, store, stem, { listed, linked, hint, late }) => {
   if (hasData === false) return pair;
   if (options.mode === 'json') {
     // The listing says nothing about the data file of a late Item.
-    if (late && await attempt(run, dataLabel, undefined, async () => (await store.tail(dataPath, 16)) === null)) noData();
+    if (late && await attempt(run, dataLabel, undefined, async () => (await store.tail(dataPath, 16)) === null, late.isUnlisted)) noData();
     if (!hasItem) report.add('PAR-003', dataLabel, 'json mode does not read the file, so it cannot tell whether the profile allows it');
     return pair;
   }
@@ -311,7 +322,7 @@ const checkPair = async (run, store, stem, { listed, linked, hint, late }) => {
   const read = await attempt(run, dataLabel, 'PQT-001', async () => {
     const footer = await readFooter(store, dataPath, hint, deep);
     return footer && { ...footer, summary: summaryOf(footer.metadata) };
-  });
+  }, late?.isUnlisted);
   if (store.ignoresRange) report.add('CRL-005', store.label(''), 'it does not answer a range request with that range');
   if (read === null) noData();
   if (!read) return pair;
@@ -327,7 +338,7 @@ const checkPair = async (run, store, stem, { listed, linked, hint, late }) => {
       return;
     }
     // A host writes the Item after the data file, so it can be newer than the listing.
-    const item = await readDocument(run, store, itemPath, 'item');
+    const item = await readDocument(run, store, itemPath, 'item', unlisted(run, store));
     pair.noItem = item === null;
     pair.hasItem = !pair.noItem;
     pair.isLate = item !== null && item !== undefined;
@@ -422,8 +433,8 @@ const checkPairs = async (run, store, pairs, listed, latest = run.collection) =>
 // How many documents of a Thing that the listing does not have are read before they are reported.
 const GONE_READS = 20;
 
-// Checks the linked documents that the listing does not have. gone has each one as { path, kind, message, isNew }. A host
-// can write a document and its link after the listing, so the newest ones are read. When all of these are gone the listing
+// Checks the linked documents that the listing does not have. gone has each one as { path, kind, message, isNew, undated }. A
+// host can write a document and its link after the listing, so the newest ones are read. When all of these are gone the listing
 // is right, and it stands for the others too. If not, it can be behind, and it says nothing about the others.
 // A late Item is checked with its data file like any other. What belongs to a late Catalog is not looked for, so that is
 // said and the run is not complete. stemsOf gives the files that are known without the late ones. Returns how many files
@@ -440,19 +451,21 @@ const checkGone = async (run, store, gone, { pairs, stemsOf, hint }) => {
   const isBehind = pairs.some(({ isLate }) => isLate);
   const first = open.slice(0, GONE_READS);
   const late = [];
+  const isUnlisted = unlisted(run, store);
+  const unlistedAt = (path, undated) => (undated?.has(path) ? undefined : isUnlisted);
   let away = 0;
   await pool(first, options.concurrency, async (one) => {
     const pair = known.get(one.path);
-    const doc = pair?.noItem ? null : await readDocument(run, store, one.path, one.kind);
+    const doc = pair?.noItem ? null : await readDocument(run, store, one.path, one.kind, one.kind === 'item' ? unlistedAt(one.path, one.undated) : undefined);
     if (doc === null) {
       away += 1;
       missing(one);
     } else if (one.kind === 'catalog') report.add('CRL-008', store.label(one.path), 'the listing does not have it, so nothing that belongs to it was checked');
-    else late.push({ stem: one.path.slice(0, -'.json'.length), doc, pair });
+    else late.push({ stem: one.path.slice(0, -'.json'.length), doc, pair, undated: one.undated });
   });
   const others = open.slice(GONE_READS);
   if (others.length > 0 && !isBehind && away === first.length) others.forEach(missing);
-  else if (others.length > 0) report.add('CRL-008', store.label(others[0].path), `it is the first of ${others.length} linked documents that the listing does not have and that were not read, so nobody knows whether they are missing`);
+  else if (others.length > 0) report.add('CRL-008', store.label(others[0].path), `it is the first of ${others.length} linked documents that the listing does not have and that were not read, so nobody knows whether they are missing`, { isUnlisted: unlistedAt(others[0].path, others[0].undated) });
   if (late.length === 0) return undefined;
 
   const stems = new Set(stemsOf());
@@ -460,7 +473,7 @@ const checkGone = async (run, store, gone, { pairs, stemsOf, hint }) => {
   for (const { stem } of late) stems.add(stem);
   const newest = options.maxFiles === undefined ? stems : new Set([...stems].sort().slice(-options.maxFiles));
   const fresh = late.filter(({ stem, pair }) => !pair && newest.has(stem));
-  await pool(fresh, options.concurrency, async ({ stem, doc }) => { pairs.push(await checkPair(run, store, stem, { hint, late: { doc } })); });
+  await pool(fresh, options.concurrency, async ({ stem, doc, undated }) => { pairs.push(await checkPair(run, store, stem, { hint, late: { doc, isUnlisted: unlistedAt(`${stem}.parquet`, undated) } })); });
   for (const { stem, doc, pair } of late.filter((one) => one.pair)) {
     if (doc) await addItem(run, store, pair, doc);
     if (options.mode !== 'json') report.add('CRL-008', store.label(`${stem}.json`), 'it came after its data file was read, so the two were not compared');
@@ -489,7 +502,7 @@ const checkLateLinks = async (run, store, pairs, linked, opened) => {
     if (!opened.get(month)) continue;
     const doc = await readDocument(run, store, path, 'catalog');
     if (doc === null) report.add('CRL-001', store.label(path), 'it was read before and is gone now');
-    if (doc) compareLinks(run, store, month, linkedItems(run, doc, month), new Set(), stems, []);
+    if (doc) compareLinks(run, store, month, linkedItems(run, doc, month), { items: new Set() }, stems, []);
   }
 };
 
@@ -694,7 +707,7 @@ const newestMonths = (run, store) => {
       }
       for (const month of year.months) {
         await openMonth(month);
-        if (month.doc && month.listed) compareLinks(run, store, month.folder, month.mine, month.listed.items, month.listed.items, gone);
+        if (month.doc && month.listed) compareLinks(run, store, month.folder, month.mine, month.listed, month.listed.items, gone);
       }
     }
     await checkLate();

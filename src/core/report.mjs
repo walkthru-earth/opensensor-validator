@@ -49,6 +49,9 @@ const plain = (value) => {
 export class Report {
   #findings = [];
 
+  // The findings that can get listed false, each with its isUnlisted.
+  #unlisted = new Map();
+
   // The paths of each rule, also those of the findings that are left out, so that the count is right.
   #seen = new Map();
 
@@ -75,7 +78,8 @@ export class Report {
 
   // One finding per rule and path. The first one stays, so deep mode does not repeat what header mode said.
   // Above MAX_FINDINGS of one rule and kind only the count grows. finish takes every number and the result from the counts.
-  add(name, path, message, { expected, actual } = {}) {
+  // isUnlisted is given for a file that a listing does not have. finish asks it whether that listing was read to the end.
+  add(name, path, message, { expected, actual, isUnlisted } = {}) {
     const rule = RULES.get(`${PREFIX}-${name}`);
     if (!rule) throw new Error(`no rule ${name}`);
     if (!this.#seen.has(rule.id)) this.#seen.set(rule.id, new Set());
@@ -87,14 +91,16 @@ export class Report {
     const kind = this.#kindOf(path);
     kinds[kind] = (kinds[kind] ?? 0) + 1;
     if (kinds[kind] > MAX_FINDINGS) return;
-    this.#findings.push({
+    const finding = {
       rule: rule.id,
       severity: this.#severities.get(rule.id) ?? rule.severity,
       path: clean(path),
       message: clean(message),
       ...(expected === undefined ? {} : { expected: plain(expected) }),
       ...(actual === undefined ? {} : { actual: plain(actual) }),
-    });
+    };
+    this.#findings.push(finding);
+    if (isUnlisted) this.#unlisted.set(finding, isUnlisted);
   }
 
   // The findings above the limit, by rule and kind.
@@ -106,7 +112,8 @@ export class Report {
   finish(facts) {
     const order = (f) => SEVERITIES.indexOf(f.severity);
     const text = (a, b) => (a < b ? -1 : Number(a > b));
-    const findings = this.#findings.toSorted((a, b) => order(a) - order(b) || text(a.rule, b.rule) || text(a.path, b.path));
+    const findings = this.#findings.toSorted((a, b) => order(a) - order(b) || text(a.rule, b.rule) || text(a.path, b.path))
+      .map((f) => (this.#unlisted.get(f)?.() ? { ...f, listed: false } : f));
     const rules = [...this.#seen].map(([id, paths]) => ({ id, severity: this.#severities.get(id) ?? RULES.get(id).severity, total: paths.size }))
       .sort((a, b) => order(a) - order(b) || text(a.id, b.id));
     const count = (severity) => rules.reduce((sum, rule) => sum + (rule.severity === severity ? rule.total : 0), 0);
