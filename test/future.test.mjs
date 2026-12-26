@@ -66,14 +66,16 @@ for (const list of LISTS) {
       assert.deepEqual(named(report), ['year=2027/'], name);
       assert.deepEqual([report.partial, report.complete, report.result], [true, true, 'pass'], name);
       // Without a listing the linked Catalog is asked for once, after the files.
-      assert.deepEqual(asked.filter((path) => path.includes('year=2027')), list ? [] : ['year=2027/catalog.json'], name);
+      // With maxMonths one listing says whether the folder holds a data file.
+      const looks = options.maxMonths ? ['list year=2027/'] : [];
+      assert.deepEqual(asked.filter((path) => path.includes('year=2027')), list ? looks : ['year=2027/catalog.json'], name);
       assert.equal(/It is known from a link only$/.test(of(report, 'NAM-004')[0].message), !list, name);
       assert.deepEqual(read(asked), read((await check(present, { list, ...options })).asked), name);
       assert.match(of(report, 'NAM-004')[0].message, /not (read|looked into)/);
     }
   });
 
-  test(`many future months and years take no place and cost no read, ${kind}`, async () => {
+  test(`many future months and years take no place and no file of them is read, ${kind}`, async () => {
     const future = ['year=2029/month=01', 'year=2028/month=07', 'year=2027/month=11', 'year=2027/month=02'];
     const store = new Months([...future, ...monthsBack('2026-12', 3)], 2);
     const present = new Months(monthsBack('2026-12', 3), 2);
@@ -81,7 +83,8 @@ for (const list of LISTS) {
       const { report, asked } = await check(store, { list, ...options });
       assert.deepEqual(named(report), ['year=2027/', 'year=2028/', 'year=2029/'], JSON.stringify(options));
       const alone = await check(present, { list, ...options });
-      assert.equal(asked.length, alone.asked.length + (list ? 0 : 3));
+      // Each year costs one read, a listing or its linked Catalog.
+      assert.equal(asked.length, alone.asked.length + (list && !options.maxMonths ? 0 : 3));
       const rest = (r) => r.findings.filter((f) => f.rule !== 'OST-NAM-004').map((f) => [f.rule, f.path, f.message]);
       assert.deepEqual(rest(report), rest(alone.report));
     }
@@ -99,7 +102,8 @@ for (const list of LISTS) {
       // The two on the edge and just before it are the newest present ones.
       assert.deepEqual((list ? read(asked) : readPresent(asked, report)), ['year=2026/month=10/day=24/data_0445.json', 'year=2026/month=10/day=24/data_0500.json']);
       assert.ok(!asked.some((path) => /day=2[56].*parquet|0515.*parquet/.test(path)));
-      assert.deepEqual(asked.filter((path) => /month=1[12]/.test(path)), list ? [] : ['year=2026/month=11/catalog.json', 'year=2026/month=12/catalog.json']);
+      const looks = options.maxMonths ? ['list year=2026/month=11/', 'list year=2026/month=12/'] : [];
+      assert.deepEqual(asked.filter((path) => /month=1[12]/.test(path)), list ? looks : ['year=2026/month=11/catalog.json', 'year=2026/month=12/catalog.json']);
     }
   });
 
@@ -220,13 +224,15 @@ test('a folder gives the same as the web', async (t) => {
   }
 });
 
-test('thousands of future names cost no reads and few findings', async () => {
+test('thousands of future names cost a few reads and few findings', async () => {
   const store = new Months(monthsBack('2026-12', 2), 2);
   const present = await check(store, { maxMonths: 1 });
   for (let year = 2027; year < 3527; year += 1) store.set(`year=${year}/month=01/day=01/data_0000.parquet`, 'x');
   for (const options of [{ maxMonths: 1 }, { maxFiles: 2 }]) {
     const { report, asked } = await check(store, options);
-    assert.ok(asked.length <= present.asked.length + 8, `${asked.length} ${present.asked.length}`);
+    // With maxMonths the first ten are listed.
+    assert.ok(asked.length <= present.asked.length + (options.maxMonths ? 10 : 8), `${asked.length} ${present.asked.length}`);
+    assert.equal(asked.filter((path) => /^list year=(?!2026)/.test(path)).length, options.maxMonths ? 10 : 0);
     assert.deepEqual([report.counts.items, report.summary.by_rule['OST-NAM-004'], of(report, 'NAM-004').length], [2, 1500, 1000]);
     assert.deepEqual(report.findings_left_out, { 'OST-NAM-004': { board: 500 } });
     assert.equal(report.partial, true);
@@ -441,4 +447,36 @@ test('a link to a day that is no date is not a future one', async () => {
   const store = new Months(monthsBack('2026-12', 1), 1);
   store.json('year=2026/month=12/catalog.json', (d) => { d.links.push(link('item', './day=99/data_0000.json')); });
   for (const list of LISTS) for (const options of [{}, { maxFiles: 5 }, { maxMonths: 1 }]) assert.deepEqual([named((await check(store, { list, ...options })).report)], [[]]);
+});
+
+test('a later link whose read did not end was not asked for', async (t) => {
+  const store = new Months(['year=2026/month=10'], 2);
+  add(store, 'year=2026/month=10', ['day=30/data_0000']);
+  for (const options of PART) {
+    const { now } = Date;
+    let isOver = false;
+    const clock = t.mock.method(Date, 'now', () => now() + (isOver ? 3_600_000 : 0));
+    // The time of the run ends in the wait for the next try.
+    const { report } = await check(store, { list: false, now: '2026-10-24T12:00:00Z', ...options, special: (url) => {
+      if (!url.pathname.endsWith('/day=30/data_0000.json')) return undefined;
+      isOver = true;
+      return new Response('', { status: 500 });
+    } });
+    clock.mock.restore();
+    assert.ok(newRules(report).includes('CRL-002'));
+    assert.match(of(report, 'NAM-004')[0].message, /1 of its linked documents was not asked for, 1 in the whole Thing$/, JSON.stringify(options));
+  }
+});
+
+test('a later month that was not asked for is counted under the month', async (t) => {
+  const store = new Months(['year=2026/month=12', 'year=2026/month=11', 'year=2026/month=10'], 2);
+  for (const options of PART) {
+    const { now } = Date;
+    let isOver = false;
+    const clock = t.mock.method(Date, 'now', () => now() + (isOver ? 3_600_000 : 0));
+    const { report } = await check(store, { list: false, now: '2026-10-24T12:00:00Z', ...options, special: (url) => { if (url.pathname.endsWith('/day=23/data_0000.json')) isOver = true; return undefined; } });
+    clock.mock.restore();
+    assert.deepEqual(named(report), ['year=2026/month=11/', 'year=2026/month=12/']);
+    for (const { message } of of(report, 'NAM-004')) assert.match(message, /1 of its linked documents was not asked for, 2 in the whole Thing$/, JSON.stringify(options));
+  }
 });
