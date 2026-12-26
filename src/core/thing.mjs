@@ -595,8 +595,8 @@ const reportNewYears = ({ report }, store, collection, isKnown) => {
 };
 
 // The links of Items that came after the month Catalogs were read, for a run without maxMonths. opened is that of
-// walkCatalogs. A Catalog can have the link by now, so it is read again.
-const checkLateLinks = async (run, store, pairs, linked, opened) => {
+// walkCatalogs, and files has every name of the listing. A Catalog can have the link by now, so it is read again.
+const checkLateLinks = async (run, store, pairs, linked, opened, files) => {
   const { report } = run;
   const late = pairs.filter(({ isLate, stem }) => isLate && !linked.has(stem)).map(({ stem }) => stem);
   for (const [month, stems] of Map.groupBy(late, (stem) => stem.split('/', 2).join('/'))) {
@@ -606,7 +606,7 @@ const checkLateLinks = async (run, store, pairs, linked, opened) => {
     if (!opened.get(month)) continue;
     const doc = await readDocument(run, store, path, 'catalog');
     if (doc === null) report.add('CRL-001', store.label(path), 'it was read before and is gone now');
-    if (doc) compareLinks(run, store, month, linkedItems(run, doc, month), { items: new Set() }, stems, []);
+    if (doc) compareLinks(run, store, month, linkedItems(run, doc, month), { items: new Set() }, stems, [], files?.has(path));
   }
 };
 
@@ -994,7 +994,7 @@ export const checkThing = async (parent, store, thing) => {
     await between.compare();
     if (pairs.some(({ isLate }) => isLate)) {
       await compareAgain();
-      await checkLateLinks(run, store, pairs, linked, opened);
+      await checkLateLinks(run, store, pairs, linked, opened, files);
     }
     const late = await checkGone(run, store, gone, { pairs, stemsOf: () => stems, hint });
     if (late) {

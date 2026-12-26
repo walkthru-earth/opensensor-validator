@@ -319,6 +319,31 @@ test('a File Item that a newer month Catalog links has no such field, nor has it
   }
 });
 
+test('a File Item that a newer month Catalog links when it is read again has no such field', async () => {
+  const month = 'year=2026/month=12';
+  const [first, second] = ['0000', '0015'].map((time) => `${month}/day=23/data_${time}.json`);
+  for (const isNewer of [true, false]) {
+    const store = new Months([month], 2);
+    const [catalog, item] = [`${month}/catalog.json`, first].map((path) => store.read(`${EPAPER}/${path}`));
+    const none = JSON.parse(catalog);
+    none.links = none.links.filter((l) => l.rel !== 'item');
+    // The listing has the two data files only. One File Item comes, and the Catalog then links both.
+    store.remove(first);
+    store.remove(second);
+    if (isNewer) store.remove(`${month}/catalog.json`);
+    const fetcher = missingAs(store, 403);
+    let reads = 0;
+    const report = await thing((href, options) => {
+      if (href.endsWith(first)) return new Response(item);
+      if (!href.endsWith(`${month}/catalog.json`)) return fetcher(href, options);
+      reads += 1;
+      return new Response(reads === 1 ? JSON.stringify(none) : catalog);
+    }, { mode: 'header' });
+    assert.deepEqual([reads, failed(report), report.listing], [2, [second], true]);
+    assert.deepEqual(marked(report), isNewer ? [] : [`CRL-001 ${second}`]);
+  }
+});
+
 test('the first unread File Item of a newer month Catalog has no such field', async (t) => {
   const store = damaged(t, 30);
   const late = store.read(`${MONTH}/catalog.json`);
