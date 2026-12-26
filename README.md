@@ -97,7 +97,7 @@ day after the time of the run. It is a warning, since PROFILE.md has no MUST on 
 - Without a listing only a link can name them, and the text of the finding says so. The tool then asks whether the linked
   documents are there and checks nothing in them. A dead one is `OST-LNK-001`. It asks after all present files, the oldest
   link first, for at most 20 of each Thing together with the late reads below. A dead link beyond these has only
-  `OST-NAM-004`.
+  `OST-NAM-004`, whose text then says how many linked documents were not asked for.
 - When they were left out, `OST-SER-004` is not reported, since one of them can have the missing counter. `OST-LNK-005` is not
   reported when `updated` is more than one day after the time of the run. A template link that does not fit the newest file
   that was checked gives `OST-CRL-008` and not `OST-COL-008`.
@@ -265,7 +265,7 @@ There is no npm release. Install it from GitHub by the full commit. [CHANGELOG.m
 caller. This prints the commit of a release, and nothing when there is no such tag.
 
 ```bash
-git ls-remote https://github.com/walkthru-earth/opensensor-validator refs/tags/v0.2.0 'refs/tags/v0.2.0^{}'
+git ls-remote https://github.com/walkthru-earth/opensensor-validator refs/tags/v0.3.0 'refs/tags/v0.3.0^{}'
 ```
 
 With two lines the commit is the one that ends in `^{}`. Put it in the place of `<40 hex>`. A tag can move and a commit cannot, so do not install by the tag.

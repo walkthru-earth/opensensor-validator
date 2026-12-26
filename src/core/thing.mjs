@@ -206,6 +206,12 @@ const futureAt = ({ future: { edge } }, path) => {
   const parts = path.split('/');
   return parts.map((_, i) => parts.slice(0, i + 1).join('/')).find((name) => isLater(name, edge) && startOf(name) !== undefined);
 };
+// How many of the links that lead to at, and to all that starts after the margin, were not asked for.
+const notAsked = ({ laterLinks }, at) => {
+  const open = laterLinks.filter((one) => !one.isAsked);
+  const mine = open.filter((one) => one.at === at).length;
+  return mine === 0 ? '' : `. ${mine} of its linked documents ${mine === 1 ? 'was' : 'were'} not asked for, ${open.length} in the whole Thing`;
+};
 // count is the number of files that are known, or undefined for a folder that is only known by its name. isLinked says that
 // there is no listing of it, so that only a link names it. With maxFiles or maxMonths no file of it is checked.
 const reportFuture = (run, store, at, { count, isLinked }) => {
@@ -213,7 +219,7 @@ const reportFuture = (run, store, at, { count, isLinked }) => {
   const isFile = at.split('/').length === 4;
   const what = isFile ? 'the file starts' : count === undefined ? 'the folder starts' : `the folder has ${count} ${count === 1 ? 'file' : 'files'} and starts`;
   const text = (ms) => new Date(ms).toISOString();
-  report.add('NAM-004', store.label(isFile ? `${at}.parquet` : `${at}/`), `${what} more than one day after the time of the run${isPart(options) ? ', so it was not looked into' : ''}${isLinked ? '. It is known from a link only' : ''}`, { expected: `${text(future.latest)} at the latest`, actual: text(startOf(at)) });
+  report.add('NAM-004', store.label(isFile ? `${at}.parquet` : `${at}/`), `${what} more than one day after the time of the run${isPart(options) ? ', so it was not looked into' : ''}${isLinked ? '. It is known from a link only' : ''}`, { expected: `${text(future.latest)} at the latest`, actual: text(startOf(at)), endOf: isLinked ? () => notAsked(run, at) : undefined });
   if (!isPart(options)) return;
   run.hasFuture = true;
   report.leftFuture = true;
@@ -226,7 +232,7 @@ const takePresent = (run, store, stems, isLinked = false) => {
     const at = futureAt(run, stem);
     if (at !== undefined) {
       counts.set(at, (counts.get(at) ?? 0) + 1);
-      if (isLinked && isPart(run.options)) run.laterLinks.push({ path: `${stem}.json`, message: 'a month Catalog links it and it is not in the store' });
+      if (isLinked && isPart(run.options)) run.laterLinks.push({ at, path: `${stem}.json`, message: 'a month Catalog links it and it is not in the store' });
     }
     return at === undefined;
   });
@@ -236,15 +242,17 @@ const takePresent = (run, store, stems, isLinked = false) => {
 // The same for a year or month folder that is only known by its name. Only for maxFiles and maxMonths.
 const leaveFolder = (run, store, folder, isLinked) => {
   reportFuture(run, store, folder, { isLinked });
-  if (isLinked) run.laterLinks.push({ path: `${folder}/catalog.json`, message: 'its parent links it and it is not in the store' });
+  if (isLinked) run.laterLinks.push({ at: folder, path: `${folder}/catalog.json`, message: 'its parent links it and it is not in the store' });
 };
 // Without a listing a link to what starts after the margin can be dead, which is a fault as for any other link. So the
 // store is asked whether the first ones are there, the oldest first. These reads and those of checkGone have one limit.
 const checkLaterLinks = async (run, store) => {
   const asked = run.laterLinks.sort((a, b) => (a.path < b.path ? -1 : 1)).slice(0, GONE_READS - run.goneReads);
-  await pool(asked, run.options.concurrency, async ({ path, message }) => {
-    const label = store.label(path);
-    if (await attempt(run, label, undefined, async () => (await store.tail(path, 16)) === null)) run.report.add('LNK-001', label, message);
+  await pool(asked, run.options.concurrency, async (one) => {
+    const label = store.label(one.path);
+    const isGone = await attempt(run, label, undefined, async () => (await store.tail(one.path, 16)) === null);
+    one.isAsked = true;
+    if (isGone) run.report.add('LNK-001', label, one.message);
   });
 };
 
@@ -888,10 +896,6 @@ const newestMonths = (run, store) => {
         reportNewYears(run, store, newest, (year) => seen.has(year) || isLeftOut(year));
         await files.compare(newest);
       };
-      const checkLinks = async () => {
-        await checkLate();
-        await checkLaterLinks(run, store);
-      };
       for (; !step.done; step = await steps.next()) {
         const month = step.value;
         if (!month.listed) await openMonth(month);
@@ -911,7 +915,8 @@ const newestMonths = (run, store) => {
       await compare();
       await checkOthers();
       if (view) run.listed.add(store);
-      await checkHost(checkLinks);
+      await checkHost(checkLate);
+      await checkLaterLinks(run, store);
     } finally {
       files?.tell();
       if (store.local) reportLinks(run, store, store.links.filter((path) => !isLeftOut(path)));

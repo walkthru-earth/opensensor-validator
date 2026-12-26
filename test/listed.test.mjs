@@ -257,6 +257,15 @@ test('a linked Catalog that a full listing does not have and that could not be r
   }
 });
 
+test('a linked Catalog of each Thing in a store has listed false on both of its findings', async (t) => {
+  // The path of a finding begins with the folder of the Thing, so the rule about the Catalog has to be found by that path.
+  const store = new Copy(t);
+  for (const folder of [EPAPER, CORES3]) store.json(`${folder}/collection.json`, (d) => { d.links.push(child('./year=2027/catalog.json')); });
+  const paths = [EPAPER, CORES3].map((folder) => `${folder}/year=2027/catalog.json`).sort();
+  const report = await check(missingAs(store, 403), { mode: 'json', maxMonths: 1, now: '2099-01-01T00:00:00Z' });
+  assert.deepEqual([marked(report), report.listing], [both(paths), true]);
+});
+
 test('a Catalog that is listed and gives no answer has no such field', async () => {
   const store = catalogs();
   for (const maxMonths of [undefined, 2]) {
