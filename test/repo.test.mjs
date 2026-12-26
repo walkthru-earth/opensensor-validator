@@ -168,7 +168,8 @@ test('the name is only in package.json, the lock file and the documents', () => 
 test('the version is the same in the package, the lock file and the list of changes', () => {
   const lock = JSON.parse(text('package-lock.json'));
   assert.deepEqual([lock.version, lock.packages[''].version, TOOL.version], [pkg.version, pkg.version, pkg.version]);
-  assert.equal(/^## v(\S+)$/m.exec(text('CHANGELOG.md'))[1], pkg.version);
+  // What is not released yet stands above it. Any other heading has to be the version.
+  assert.equal(/^## (?!Unreleased$)(.+)$/m.exec(text('CHANGELOG.md'))[1], `v${pkg.version}`);
 });
 
 test('our files have no long dash and no email address', () => {
