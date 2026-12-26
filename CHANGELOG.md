@@ -2,40 +2,64 @@
 
 What a caller sees. The pinned commit of stac-opensensor is in `spec.json`.
 
-## Unreleased
+## v0.3.0
 
-- The new rule `OST-NAM-004`, a warning. It names each data file, or the day, month or year folder, that starts more than one
-  day after the time of the run.
-- With `maxFiles` or `maxMonths` such files are no longer read and take no place of the present ones. `partial` is then true,
-  also with no `OST-CRL-003` and no `OST-CRL-012`. A Thing that has only such files gives `OST-CRL-009` and `incomplete`.
-  When such files were left out, `OST-SER-004` is not reported, and `OST-LNK-005` is not when `updated` is after the margin.
-  An `OST-COL-008` becomes an `OST-CRL-008`, and the result is then `incomplete` and not `fail`. Without a listing the links
-  to such files and folders are asked for, at most 20 for each Thing with the other late reads, so that a dead one is still
-  `OST-LNK-001`.
-- The new option `now`, and `--now` for the command, gives the time of the run. The default is the clock.
-- The report has the new member `now`. A copy of `report.schema.json` needs an update.
-- A finding can have the new member `listed`, which is only ever `false`. A full listing of the Thing then does not have the
-  file that the finding is about. `OST-CRL-001` has it for a File Item that a month Catalog links, for the data file of
-  such an Item and for the File Item of a listed data file. The `OST-CRL-008` that names the first of the linked
-  documents that were not read has it too. The rules, the severities, the counts and the result stay as they were. A copy
-  of `report.schema.json` needs an update, since the old one allows no new member in a finding.
-- When the last read of the Collection fails, `OST-COL-003`, `OST-COL-004`, `OST-COL-005` and `OST-COL-008` are no longer
-  decided by the read before it. A fault that the failed read could explain gives `OST-CRL-008` at the Collection, which
-  says that the extent or the template was not judged. The run is not complete. When the last Collection is over a limit of
-  the tool, the finding names the limit and not the extent or the template.
-- A Collection that is gone when it is read after the listing gives `OST-CRL-001` without `maxMonths` too.
+The commit of stac-opensensor, the exports and the needed Node version are those of v0.2.0.
+
+### What a caller must change
+
+- **A copy of `report.schema.json` needs an update.** The report has the new member `now` and a finding can have the new
+  member `listed`. The old schema allows neither of them.
+- **`partial` can be true with no `OST-CRL-003` and no `OST-CRL-012`.** With `maxFiles` or `maxMonths` it is also true when
+  files that start more than one day after the time of the run were left out. `OST-NAM-004` names them.
+- **The same store can get another result.** The lists below say where. Read `incomplete` as no pass.
+
+### New
+
+- The rule `OST-NAM-004`, a warning. It names each data file, or the day, month or year folder, that starts more than one day
+  after the time of the run.
+- The option `now`, and `--now` for the command, gives the time of the run. The default is the clock. The report has it as
+  `now`, so the same check can be made again.
+- A finding can have `listed`, which is only ever `false`. A full listing of the Thing then does not have the file that the
+  finding is about. `OST-CRL-001` has it for a File Item that a month Catalog links, for the data file of such an Item and
+  for the File Item of a listed data file. The `OST-CRL-008` that names the first of the linked documents that were not
+  read has it too. It changes neither a severity nor a count nor the result.
+
+### Files that start after the time of the run
+
+These hold with `maxFiles` or `maxMonths` only. Without the two such files are checked as before.
+
+- They are no longer read and take no place of a present file, month or year. A fault in one of them is not seen.
+- A Thing that has only such files gives `OST-CRL-009` and `incomplete`.
+- When such files were left out, `OST-SER-004` is not reported, and `OST-LNK-005` is not when `updated` is after the margin of
+  one day.
+- When such files were left out, an `OST-COL-008` becomes an `OST-CRL-008`. The result is then `incomplete`, unless another
+  fault makes it `fail`.
+- Without a listing the links to such files and folders are asked for, at most 20 for each Thing with the other late reads. A
+  dead one is `OST-LNK-001` as before. When there are more, the text of `OST-NAM-004` says how many were not asked for.
+
+### Listings
+
 - A listing is used only when `partition:glob` names the S3 key of the folder that the address reads. Before, a glob with
   `x%23y` fitted the address `x%23y`, which reads the folder `x#y`, so the listing of another folder was used. Such a Thing
   now gives `OST-CRL-004`. The glob `x#y` fits that address now, and `thing=` fits `thing%3D`, so these get a listing that
-  they did not get before. An address with `%2F` inside the key gets none. A root in a folder such as
-  `x#y` is listed too, so a Thing that it does not link gives `OST-LNK-004`. The Things beside a linked one are no longer taken
-  for those of a root in a folder with another escape.
+  they did not get before. An address with `%2F` inside the key gets none.
 - The root is listed through the first listed Thing that is directly in its folder. Before, only the first listed Thing of
   all was looked at. When that one was in another folder, a Thing that the root does not link stayed unseen, and one below
-  the root could give a false `OST-NAM-003`. A root that links a Thing in another folder and has no listed Thing in its own
-  now gives `OST-CRL-004` with an empty path. `listing` still speaks of the Things that were checked and not of the root.
+  the root could give a false `OST-NAM-003`. Now the unlinked Thing gives `OST-LNK-004` and is checked. That holds for a root
+  in a folder such as `x#y` too.
+- A root that links a Thing in another folder and has no listed Thing in its own gives `OST-CRL-004` with an empty path.
+  `listing` still speaks of the Things that were checked and not of the root.
 - A root that links a Thing of its own folder by an absolute address no longer gives a false `OST-LNK-004`, and that Thing is
   checked once and not twice.
+
+### A last read of the Collection that fails
+
+- `OST-COL-003`, `OST-COL-004`, `OST-COL-005` and `OST-COL-008` are no longer decided by the read before it. A fault that the
+  failed read could explain gives `OST-CRL-008` at the Collection, which says that the extent or the template was not
+  judged. The run is not complete. When the last Collection is over a limit of the tool, the finding names the limit and
+  not the extent or the template.
+- A Collection that is gone when it is read after the listing gives `OST-CRL-001` without `maxMonths` too.
 
 ## v0.2.0
 
