@@ -262,7 +262,8 @@ test('a Collection that is newer than the listing is compared with the extent on
   const { rules } = await run(year, { mode: 'json', maxMonths: 2, special: writing(year, () => {
     for (const path of next.files()) year.set(path.slice(EPAPER.length + 1), next.read(path));
   }) });
-  assert.deepEqual(rules, ['CRL-012']);
+  // The new year is not in the listing, so the run is not complete.
+  assert.deepEqual(rules, ['CRL-008', 'CRL-012']);
 });
 
 test('a year link that comes with the first new read of the Collection is not said to be dead', async () => {
@@ -272,7 +273,7 @@ test('a year link that comes with the first new read of the Collection is not sa
     if (url.searchParams.get('prefix')?.endsWith(`${store.months[0]}/`)) store.set('collection.json', next);
     return undefined;
   };
-  assert.deepEqual((await run(store, { mode: 'json', maxMonths: 1, special })).rules, ['CRL-012']);
+  assert.deepEqual((await run(store, { mode: 'json', maxMonths: 1, special })).rules, ['CRL-008', 'CRL-012']);
 });
 
 test('a Collection that goes away during the run is a failed read', async () => {
@@ -389,6 +390,20 @@ test('the Catalogs look stale only when the newest month was not listed', async 
     const special = (url) => (url.searchParams.get('prefix')?.endsWith(`${store.months[nth]}/`) ? new Response('', { status: 500 }) : undefined);
     assert.equal((await run(store, { mode: 'json', maxMonths: 2, special })).rules.includes('LNK-005'), stale);
   }
+});
+
+test('a local Thing with another folder name leaves out an old symbolic link too', async (t) => {
+  const store = make(2);
+  const folder = mkdtempSync(join(tmpdir(), 'opensensor-months-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  for (const name of store.files()) {
+    const path = join(folder, name.slice(EPAPER.length + 1));
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, store.read(name));
+  }
+  symlinkSync(tmpdir(), join(folder, 'year=2020'));
+  assert.equal((await validate(folder, { mode: 'json', maxMonths: 1 })).complete, true);
+  assert.equal((await validate(folder, { mode: 'json' })).findings.filter((f) => f.rule === 'OST-CRL-011').length, 1);
 });
 
 // Hostile stores

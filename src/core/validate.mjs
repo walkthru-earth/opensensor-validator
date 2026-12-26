@@ -62,9 +62,10 @@ const checkRoot = async (run, store) => {
   const { report } = run;
   const root = await readDocument(run, store, 'catalog.json', 'catalog');
   const local = store.local ? await attempt(run, store.label(''), undefined, () => store.things()) ?? [] : [];
+  // With no root and no Thing this is a Thing folder, whose own checks look at its links.
+  if (root === null && local.length === 0) return false;
   for (const path of store.links ?? []) report.add('CRL-011', store.label(path), 'it is a symbolic link');
   if (root === null) {
-    if (local.length === 0) return false;
     report.add('LNK-001', store.label('catalog.json'), 'the store has Things and no root Catalog');
   }
   const linked = new Set();
