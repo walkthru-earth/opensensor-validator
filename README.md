@@ -119,11 +119,13 @@ say that the run is not complete.
   reported as `OST-LNK-001`, for the newest 20 of each Thing and after the data files. When all of these are gone, the
   others are reported without a read. If not, the others give one `OST-CRL-008`, and the run is not complete.
 - A File Item that is found this way is checked with its data file like any other. With `--max-files` it is checked when it
-  is one of that many newest files, so a run can check a few files more than that. For a year or month Catalog that is
+  is one of that many newest files, so a run can check up to 20 more files for each Thing. For a year or month Catalog that is
   found this way nothing below it is looked for, so it gives `OST-CRL-008`, and the run is not complete.
+- When such a File Item cannot be used and its data file is not there, that gives `OST-CRL-008` too. Nobody knows then
+  whether the file is missing.
 - A data file that must have a File Item and has none in the listing gives `OST-PAR-002` only after the Item was asked for.
   An Item that is there by then is checked like a listed one, with its link.
-- When an Item came late, the Collection is read again for the extent. A year that only this one links gives `OST-CRL-008`.
+- When an Item came late, the Collection is read again for the extent and the template. A year that only this one links gives `OST-CRL-008`.
 - `listing` in the report is true only when every Thing that was checked was listed.
 
 With `--max-months` the tool goes from the newest month back.
@@ -140,7 +142,8 @@ With `--max-months` the tool goes from the newest month back.
 - A folder that is not a year or a month can hold a data file too. After the data files it looks into 10 of these, at one
   page of the listing each. What is beyond that gives `OST-CRL-008`.
 - With a listing it reads the Collection again when a second month was listed before the files are compared with it, since
-  a board can upload in between. That costs one request. Only the extent is compared with that newer Collection.
+  a board can upload in between. That costs one request. Only the extent and the template are compared with that newer Collection.
+  `OST-COL-008` comes only when neither of the two names the template of the newest file.
 - In a local folder it still looks at every name, but reads and reports only what belongs to these months.
 
 ## Safety
@@ -201,7 +204,14 @@ To have such a file read, write it with LZ4_RAW or no compression, and with data
 
 ## Use from another repo
 
-There is no npm release. Install it from GitHub by the full commit.
+There is no npm release. Install it from GitHub by the full commit. [CHANGELOG.md](CHANGELOG.md) says what changed for a
+caller. This prints the commit of a release, and nothing when there is no such tag.
+
+```bash
+git ls-remote https://github.com/walkthru-earth/opensensor-validator refs/tags/v0.2.0 'refs/tags/v0.2.0^{}'
+```
+
+With two lines the commit is the one that ends in `^{}`. Put it in the place of `<40 hex>`. A tag can move and a commit cannot, so do not install by the tag.
 
 ```json
 "dependencies": {

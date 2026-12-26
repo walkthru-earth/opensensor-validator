@@ -17,7 +17,7 @@ const packed = files.map(({ path }) => path).sort();
 
 test('the package has what a run needs and nothing else', () => {
   const tracked = execFileSync('git', ['-C', root, 'ls-files', 'bin', 'schema', 'src', 'vendor'], { encoding: 'utf8' }).trim().split('\n');
-  assert.deepEqual(packed, [...tracked, 'LICENSE', 'README.md', 'RULES.md', 'THIRD_PARTY_NOTICES.md', 'package.json', 'spec.json'].sort());
+  assert.deepEqual(packed, [...tracked, 'CHANGELOG.md', 'LICENSE', 'README.md', 'RULES.md', 'THIRD_PARTY_NOTICES.md', 'package.json', 'spec.json'].sort());
 });
 
 test('every target of exports and bin is in the package', () => {

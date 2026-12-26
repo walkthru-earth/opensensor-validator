@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
-import { EntryError, textOf, validate } from '../src/index.mjs';
+import { EntryError, TOOL, textOf, validate } from '../src/index.mjs';
 import { rulesText } from '../scripts/rules.mjs';
 import { Copy, EPAPER, FILE, FIXTURE } from './store.mjs';
 
@@ -163,6 +163,12 @@ test('the name is only in package.json, the lock file and the documents', () => 
   const files = execFileSync('git', ['-C', root, 'ls-files', '--cached', '--others', '--exclude-standard'], { encoding: 'utf8' }).trim().split('\n');
   const named = files.filter((path) => !path.startsWith('vendor/') && !path.startsWith('test/fixtures/') && text(path).includes(pkg.name));
   assert.deepEqual(named.sort(), ['AGENTS.md', 'README.md', 'package-lock.json', 'package.json']);
+});
+
+test('the version is the same in the package, the lock file and the list of changes', () => {
+  const lock = JSON.parse(text('package-lock.json'));
+  assert.deepEqual([lock.version, lock.packages[''].version, TOOL.version], [pkg.version, pkg.version, pkg.version]);
+  assert.equal(/^## v(\S+)$/m.exec(text('CHANGELOG.md'))[1], pkg.version);
 });
 
 test('our files have no long dash and no email address', () => {

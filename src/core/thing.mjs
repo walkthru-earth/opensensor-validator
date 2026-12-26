@@ -286,6 +286,10 @@ const checkPair = async (run, store, stem, { listed, linked, hint, late }) => {
   const hasData = listed ? listed.data.has(stem) : undefined;
   // isLate says that the Item was read although only its data file was listed, and noItem that it was asked for and is gone.
   const pair = { stem, hasItem, isLate: false, noItem: false, item: undefined, facts: undefined };
+  // A late Item that could not be used proves nothing about its data file, so a missing one is then a gap and no fault.
+  const noData = () => (late && !late.doc
+    ? report.add('CRL-008', dataLabel, 'its File Item could not be used and the listing has neither of the two, so nobody knows whether this file is missing')
+    : report.add('PAR-001', hasItem ? itemLabel : dataLabel, `${dataPath} is not in the store`));
   if (hasItem) {
     const item = late ? late.doc : await readDocument(run, store, itemPath, 'item');
     if (item === null) {
@@ -293,12 +297,12 @@ const checkPair = async (run, store, stem, { listed, linked, hint, late }) => {
       return pair;
     }
     if (item) await addItem(run, store, pair, item);
-    if (hasData === false) report.add('PAR-001', itemLabel, `${dataPath} is not in the store`);
+    if (hasData === false) noData();
   }
   if (hasData === false) return pair;
   if (options.mode === 'json') {
     // The listing says nothing about the data file of a late Item.
-    if (late?.doc && await attempt(run, dataLabel, undefined, async () => (await store.tail(dataPath, 16)) === null)) report.add('PAR-001', itemLabel, `${dataPath} is not in the store`);
+    if (late && await attempt(run, dataLabel, undefined, async () => (await store.tail(dataPath, 16)) === null)) noData();
     if (!hasItem) report.add('PAR-003', dataLabel, 'json mode does not read the file, so it cannot tell whether the profile allows it');
     return pair;
   }
@@ -309,8 +313,7 @@ const checkPair = async (run, store, stem, { listed, linked, hint, late }) => {
     return footer && { ...footer, summary: summaryOf(footer.metadata) };
   });
   if (store.ignoresRange) report.add('CRL-005', store.label(''), 'it does not answer a range request with that range');
-  // When the read of a late Item failed, nobody knows whether there is one.
-  if (read === null && (!late || late.doc)) report.add('PAR-001', hasItem ? itemLabel : dataLabel, `${dataPath} is not in the store`);
+  if (read === null) noData();
   if (!read) return pair;
   const { summary } = read;
   report.counts.data_files += 1;
@@ -373,8 +376,8 @@ const checkExtent = ({ report, spec, collection, options }, store, pairs, listed
   if (wide.length > 0) report.add('COL-006', label, `${wide.join(', ')}. Files were removed or are not uploaded yet`);
 };
 
-// The files of a Thing against each other.
-const checkSeries = ({ report, spec, collection }, store, pairs) => {
+// The files of a Thing against each other. again is the Collection when it was read again, or the same one.
+const checkSeries = ({ report, spec, collection }, store, pairs, again) => {
   const files = pairs.filter((p) => p.facts?.start !== undefined).map((p) => p.facts).sort((a, b) => a.start - b.start || a.end - b.end);
   let latest;
   for (const file of files) {
@@ -403,15 +406,17 @@ const checkSeries = ({ report, spec, collection }, store, pairs) => {
   const unread = (p) => !p.facts?.footer || p.facts.end === undefined || (p.hasItem && !p.item);
   if (pairs.some((p) => slotOf(p.stem) >= newest.facts.slot && unread(p))) return;
   const want = newest.facts.footer.template.sha256;
-  if (want !== digest) report.add('COL-008', store.label('collection.json'), `the newest file is ${newest.facts.path}`, { expected: want, actual: digest });
+  // A board can change its template between the two reads, so one that fits is enough.
+  const now = templateDigestOf(again) ?? digest;
+  if (want !== digest && want !== now) report.add('COL-008', store.label('collection.json'), `the newest file is ${newest.facts.path}`, { expected: want, actual: now });
 };
 
 // The files that were read against the Collection and against each other.
-// latest is the Collection for the extent, which can be a newer one than that of the run.
+// latest is the Collection for the extent and the template, which can be a newer one than that of the run.
 const checkPairs = async (run, store, pairs, listed, latest = run.collection) => {
   pairs.sort((a, b) => (a.stem < b.stem ? -1 : 1));
   if (run.collection) await attempt(run, store.label('collection.json'), undefined, () => checkExtent({ ...run, collection: latest }, store, pairs, listed));
-  await attempt(run, store.label(''), undefined, () => checkSeries(run, store, pairs));
+  await attempt(run, store.label(''), undefined, () => checkSeries(run, store, pairs, latest));
 };
 
 // How many documents of a Thing that the listing does not have are read before they are reported.
@@ -462,6 +467,10 @@ const checkGone = async (run, store, gone, { pairs, stemsOf, hint }) => {
   }
   return { total: stems.size - before, chosen: fresh.length };
 };
+
+// What maxFiles left out. more is how many of the checked files the listing did not have.
+const partText = (chosen, total, more, where = '') => (more === 0 ? `the newest ${chosen} of ${total} files${where}`
+  : `${chosen} of ${total} files${where}, the newest ${chosen - more} of the listing and ${more} that it did not have`);
 
 // Reports the years that a later Collection links and that nobody looked at.
 const reportNewYears = ({ report }, store, collection, isKnown) => {
@@ -545,7 +554,7 @@ const newestMonths = (run, store) => {
   const left = { months: 0, years: 0, links: 0 };
   // The years that the Collection linked before anything was listed. A later link can be newer than its Catalog.
   const linkedBefore = linkedYears(run.collection);
-  // The newest Collection that was read. Only the extent and the links to years are taken from it.
+  // The newest Collection that was read. Only the extent, the template and the links to years are taken from it.
   let latest;
   let view;
   let top;
@@ -706,6 +715,7 @@ const newestMonths = (run, store) => {
     const pairs = [];
     let chosen = 0;
     let total = 0;
+    let more = 0;
     let files;
     const room = () => (options.maxFiles ?? Infinity) - chosen;
     try {
@@ -713,7 +723,8 @@ const newestMonths = (run, store) => {
         if (files) return;
         files = comparison(run, store, pairs, Boolean(months[0]?.listed));
         // The Collection was read after the listing of the first month. A board can upload before the later ones too. Only
-        // the extent has to cover their files. For all else a newer Collection does not fit what was listed and read.
+        // the extent and the template have to fit their files. For all else a newer Collection does not fit what was listed
+        // and read.
         const isOld = months.length > 1 || pairs.some(({ isLate }) => isLate);
         latest = top && !store.local && run.collection && isOld ? await readAgain(run, store) : run.collection;
         await files.compare(latest);
@@ -723,6 +734,7 @@ const newestMonths = (run, store) => {
         const late = await checkGone(run, store, gone, { pairs, stemsOf, hint });
         if (!late) return;
         chosen += late.chosen;
+        more = late.chosen;
         total += late.total;
         const newest = store.local ? latest : await readAgain(run, store);
         const seen = new Set([...yearLinks(), ...linkedYears(latest), ...years.map(({ folder }) => folder)]);
@@ -749,7 +761,7 @@ const newestMonths = (run, store) => {
     } finally {
       files?.tell();
       if (store.local) reportLinks(run, store, store.links.filter((path) => !isLeftOut(path)));
-      if (chosen < total) report.add('CRL-003', here, `the newest ${chosen} of ${total} files of the months that were checked`);
+      if (chosen < total) report.add('CRL-003', here, partText(chosen, total, more, ' of the months that were checked'));
       if (left.months + (left.limit ? 0 : left.years) + left.links > 0) {
         const covered = months.length === 0 ? 'no month' : `the newest ${plural(months.length, 'month')}, ${months[0].folder} back to ${months.at(-1).folder}`;
         const parts = [
@@ -809,7 +821,7 @@ export const checkThing = async (parent, store, thing) => {
   const stems = [...(listed ? new Set([...listed.items, ...listed.data]) : linked)].sort();
   if (stems.length === 0) report.add('CRL-009', store.label(''), listed ? 'the folder has no data file and no File Item' : 'no month Catalog links a File Item, and there is no listing');
   const newestStems = options.maxFiles === undefined ? stems : stems.slice(-options.maxFiles);
-  let [chosen, total] = [newestStems.length, stems.length];
+  let [chosen, total, more] = [newestStems.length, stems.length, 0];
   const hint = { bytes: 8192, seen: false };
   const pairs = [];
   const between = comparison(run, store, pairs, listed);
@@ -831,12 +843,13 @@ export const checkThing = async (parent, store, thing) => {
     const late = await checkGone(run, store, gone, { pairs, stemsOf: () => stems, hint });
     if (late) {
       chosen += late.chosen;
+      more = late.chosen;
       total += late.total;
       await compareAgain();
     }
   } finally {
     between.tell();
-    if (chosen < total) report.add('CRL-003', store.label(''), `the newest ${chosen} of ${total} files`);
+    if (chosen < total) report.add('CRL-003', store.label(''), partText(chosen, total, more));
   }
   return collection;
 };
