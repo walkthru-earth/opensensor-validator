@@ -2,6 +2,13 @@
 
 What a caller sees. The pinned commit of stac-opensensor is in `spec.json`.
 
+## Unreleased
+
+- When the last read of the Collection fails, `OST-COL-003`, `OST-COL-004`, `OST-COL-005` and `OST-COL-008` are no longer
+  decided by the read before it. A fault that the failed read could explain gives `OST-CRL-008` at the Collection, which
+  says that the extent or the template was not judged. The run is not complete.
+- A Collection that is gone when it is read after the listing gives `OST-CRL-001` without `maxMonths` too.
+
 ## v0.2.0
 
 The commit of stac-opensensor, the exports and the needed Node version are those of v0.1.0.

@@ -493,7 +493,11 @@ const checkLateLinks = async (run, store, pairs, linked, opened) => {
   }
 };
 
-// Compares the files as checkPairs does and keeps the findings until tell, since a late Item can change them.
+// What the rules that a newer Collection can settle speak of.
+const OF_COLLECTION = { 'COL-003': 'extent', 'COL-004': 'extent', 'COL-005': 'extent', 'COL-008': 'template' };
+
+// Compares the files as checkPairs does and keeps the findings until tell, since a late Item can change them. When the
+// last read of the Collection failed, a fault that it could explain is no fault. It is named and the run is not complete.
 const comparison = (run, store, pairs, listed) => {
   let held = [];
   return {
@@ -502,7 +506,14 @@ const comparison = (run, store, pairs, listed) => {
       await checkPairs({ ...run, report: { add: (...finding) => found.push(finding) } }, store, pairs, listed, latest);
       held = found;
     },
-    tell: () => { for (const finding of held) run.report.add(...finding); },
+    tell: () => {
+      const open = new Set();
+      for (const finding of held) {
+        if (run.isUnread && Object.hasOwn(OF_COLLECTION, finding[0])) open.add(`its ${OF_COLLECTION[finding[0]]}`);
+        else run.report.add(...finding);
+      }
+      if (open.size > 0) run.report.add('CRL-008', store.label('collection.json'), `${[...open].join(' and ')} ${open.size > 1 ? 'were' : 'was'} not judged, since the last read of it failed and the one before does not fit the files`);
+    },
   };
 };
 
@@ -533,9 +544,12 @@ const levelsOf = (paths) => {
 };
 
 // Reads the Collection again while the board may write. When it is gone, nothing is known about the one there was.
+// isUnread says that the last such read failed. It is set before the read, since the time of the run can end in it.
 const readAgain = async (run, store) => {
+  run.isUnread = true;
   const doc = await readDocument(run, store, 'collection.json', 'collection');
   if (doc === null) run.report.add('CRL-001', store.label('collection.json'), 'it was read before and is gone now');
+  run.isUnread = !doc;
   return doc ?? run.collection;
 };
 
@@ -796,7 +810,7 @@ export const checkThing = async (parent, store, thing) => {
   const files = newest ? await newest.start() : await listFiles(run, store, collection);
   // A board can upload while this runs. A Collection read after the listing covers every listed file.
   if (files && !store.local && collection) {
-    collection = newest ? await readAgain(run, store) : await readDocument(run, store, 'collection.json', 'collection') ?? collection;
+    collection = await readAgain(run, store);
     Object.assign(run, { thing: thing ?? collection.id, collection });
   }
   const id = run.thing;

@@ -126,6 +126,8 @@ say that the run is not complete.
 - A data file that must have a File Item and has none in the listing gives `OST-PAR-002` only after the Item was asked for.
   An Item that is there by then is checked like a listed one, with its link.
 - When an Item came late, the Collection is read again for the extent and the template. A year that only this one links gives `OST-CRL-008`.
+- When the last read of the Collection fails, a fault of its extent or its template that this read could explain is not
+  reported as one. `OST-CRL-008` says that it was not judged, and the run is not complete.
 - `listing` in the report is true only when every Thing that was checked was listed.
 
 With `--max-months` the tool goes from the newest month back.

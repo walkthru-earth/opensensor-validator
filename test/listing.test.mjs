@@ -415,3 +415,88 @@ test('the text about a part of the files says which ones when some came late', a
     assert.match(report.findings.find((f) => f.rule === 'OST-CRL-003').message, /^10 of 60 files.*, the newest 5 of the listing and 5 that it did not have$/);
   }
 });
+
+test('a new read of the Collection that fails leaves its template and its extent open', async (t) => {
+  const store = new Copy(t);
+  const path = `${DAY.split('/')[0]}/collection.json`;
+  const old = JSON.parse(store.read(path));
+  old.updated = JSON.parse(store.read(`${DAY}/data_0300_02.json`)).properties.end_datetime;
+  const now = JSON.parse(store.read(path));
+  now.links.find((l) => l.title === 'Board template')['file:checksum'] = `1220${'b'.repeat(64)}`;
+  store.key(FILE, 'opensensor', (d) => { d.template.sha256 = 'b'.repeat(64); });
+  const text = (doc) => () => new Response(JSON.stringify(doc));
+  const busy = () => new Response('', { status: 503 });
+  // after answers for the Collection from the read of the late Item on, and before for all reads until then.
+  const check2 = async (hidden, options, after, before = text(old)) => {
+    const { fetcher } = hiding(store, hidden);
+    let late = false;
+    const report = await validate(BASE, { limits, ...options, fetcher: (href, given) => {
+      if (href.endsWith('data_0315.json')) late = true;
+      return href.endsWith(path) ? (late ? after : before)() : fetcher(href, given);
+    } });
+    return { report, rules: newRules(report).filter((rule) => rule !== 'PQT-015') };
+  };
+  for (const hidden of [/data_0315/, /data_0315\.json/]) {
+    for (const maxMonths of [undefined, 1]) {
+      const name = `${hidden} ${maxMonths}`;
+      for (const [after, rule] of [[busy, 'CRL-001'], [() => new Response('', { status: 404 }), 'CRL-001'], [() => new Response('{'), 'DOC-001']]) {
+        const { report, rules } = await check2(hidden, { maxMonths }, after);
+        assert.deepEqual([rules, report.complete], [[rule, 'CRL-008'].sort(), false], name);
+        assert.equal(report.result, rule === 'DOC-001' ? 'fail' : 'incomplete', name);
+        const { path: at, message } = report.findings.find((f) => f.rule === 'OST-CRL-008');
+        assert.equal(at, path);
+        assert.match(message, /its extent and its template were not judged/);
+      }
+      // With both reads the good one passes and the wrong one fails.
+      assert.deepEqual((await check2(hidden, { maxMonths }, text(now))).rules, [], name);
+      const wrong = await check2(hidden, { maxMonths }, text(old));
+      assert.deepEqual([wrong.rules, wrong.report.result], [['COL-003', 'COL-008'], 'fail'], name);
+      // Without a fault nothing is said about the two.
+      const fits = await check2(hidden, { maxMonths }, busy, text(now));
+      assert.deepEqual([fits.rules, fits.report.result], [['CRL-001'], 'incomplete'], name);
+    }
+  }
+  // Json mode reads no template.
+  const json = await check2(/data_0315/, { mode: 'json' }, busy);
+  assert.match(json.report.findings.find((f) => f.rule === 'OST-CRL-008').message, /its extent was not judged/);
+});
+
+test('the read of the Collection after the listing can fail, and then a file can be newer than it', async (t) => {
+  const store = new Copy(t);
+  const path = `${DAY.split('/')[0]}/collection.json`;
+  store.key(FILE, 'opensensor', (d) => { d.template.sha256 = 'b'.repeat(64); });
+  for (const maxMonths of [undefined, 1]) {
+    for (const status of [503, 404]) {
+      let reads = 0;
+      const { fetcher } = server(store);
+      const report = await validate(BASE, { maxMonths, limits: { ...limits, tries: 1 }, fetcher: (href, options) => {
+        if (href.endsWith(path)) reads += 1;
+        return href.endsWith(path) && reads > 1 ? new Response('', { status }) : fetcher(href, options);
+      } });
+      assert.deepEqual([newRules(report).filter((rule) => rule !== 'PQT-015'), report.result], [['CRL-001', 'CRL-008'], 'incomplete'], `${maxMonths} ${status}`);
+    }
+    // Without a listing there is one read, and it is enough.
+    const one = await validate(BASE, { maxMonths, list: false, limits, fetcher: server(store).fetcher });
+    assert.deepEqual([newRules(one).includes('COL-008'), one.result], [true, 'fail']);
+  }
+});
+
+test('the time can end in the new read of the Collection, and then nothing is said against it', async (t) => {
+  const store = new Copy(t);
+  const path = `${DAY.split('/')[0]}/collection.json`;
+  store.key(FILE, 'opensensor', (d) => { d.template.sha256 = 'b'.repeat(64); });
+  for (const maxMonths of [undefined, 1]) {
+    const { fetcher } = hiding(store, /data_0315\.json/);
+    let late = false;
+    const report = await validate(BASE, { maxMonths, limits: { ...limits, totalMs: 1500 }, fetcher: async (href, options) => {
+      if (href.endsWith('data_0315.json')) late = true;
+      if (late && href.endsWith(path)) {
+        await new Promise((done) => { setTimeout(done, 1600); });
+        return new Response('', { status: 503 });
+      }
+      return fetcher(href, options);
+    } });
+    assert.equal(report.result, 'incomplete', JSON.stringify(report.summary.by_rule));
+    assert.ok(!newRules(report).includes('COL-008'));
+  }
+});
