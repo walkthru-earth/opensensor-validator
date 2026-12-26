@@ -14,6 +14,11 @@ What a caller sees. The pinned commit of stac-opensensor is in `spec.json`.
   says that the extent or the template was not judged. The run is not complete. When the last Collection is over a limit of
   the tool, the finding names the limit and not the extent or the template.
 - A Collection that is gone when it is read after the listing gives `OST-CRL-001` without `maxMonths` too.
+- A listing is used only when `partition:glob` names the S3 key of the folder that the address reads. Before, a glob with
+  `x%23y` fitted the address `x%23y`, which reads the folder `x#y`, so the listing of another folder was used. Such a Thing
+  now gives `OST-CRL-004`. The glob `x#y` fits that address now, and `thing=` fits `thing%3D`, so these get a listing that
+  they did not get before. An address with `%2F` inside the key gets none. The Things beside a linked one are no longer
+  taken for those of a root in a folder with another escape.
 
 ## v0.2.0
 

@@ -93,21 +93,33 @@ const list = async (store, bucketUrl, prefix, root, delimiter, most = Infinity, 
   }
 };
 
+// The key of the folder that an address in this bucket reads, or undefined for another bucket and for a name with a slash
+// in it. A glob holds the key as it is, so each name of the address is decoded in full. The part before the key is an
+// address on both sides. There %25 stays, so that %2523 does not look like %23. A broken escape throws.
+const keyOf = (base, bucketUrl) => {
+  const parts = base.split('/');
+  const start = bucketUrl.split('/').length;
+  if (decodeURI(parts.slice(0, start).join('/').replaceAll('%25', '%2525')) !== bucketUrl) return undefined;
+  const names = parts.slice(start).map((name) => decodeURIComponent(name));
+  return names.some((name) => name.includes('/')) ? undefined : names.join('/');
+};
+
 // Where the Thing folder of this store is listed, or a reason why it cannot be.
 export const listingOf = (store, collection, spec) => {
   let access;
-  let here;
   try {
     access = spec.accessOf(collection);
-    here = decodeURI(store.base);
+    // A broken escape throws here.
+    decodeURI(store.base);
   } catch {
     return { reason: 'partition:glob or storage:schemes of the Collection cannot be read' };
   }
   if (!access || access.scheme !== 's3') return { reason: 'the Collection names no S3 store' };
-  if (access.https !== here) {
+  const place = { bucketUrl: access.https.slice(0, -(access.folder.length + 2)), folder: `${access.folder}/` };
+  if (keyOf(store.base, place.bucketUrl) !== place.folder) {
     return { reason: `the Collection names ${access.https}, which is not where it was read, so its listing says nothing about this copy` };
   }
-  return { bucketUrl: access.https.slice(0, -(access.folder.length + 2)), folder: `${access.folder}/` };
+  return place;
 };
 
 // Every object of the Thing folder.
@@ -144,8 +156,10 @@ export const listMonth = async (store, place, path) => (await listPart(store, pl
 // The files on the first page of a folder that is no year and no month. cut says that there are more.
 export const listOther = (store, place, path) => listPart(store, place, path, false, 1, true);
 
-// The thing= folders beside this Thing.
+// The thing= folders beside this Thing. store is the root, and a Thing that is not below it says nothing about it.
 export const listThings = async (store, { bucketUrl, folder }) => {
+  const root = keyOf(store.base, bucketUrl);
+  if (root === undefined || !folder.startsWith(root)) return [];
   const parent = folder.replace(/[^/]+\/$/, '');
   const { folders } = await list(store, bucketUrl, parent, parent, true);
   return folders.filter((name) => name.startsWith('thing=')).map((name) => name.slice(0, -1));

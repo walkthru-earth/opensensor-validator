@@ -4,11 +4,11 @@ import { test } from 'node:test';
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { LIMITS } from '../src/core/http.mjs';
-import { listMonth, listThing } from '../src/core/listing.mjs';
+import { listMonth, listThing, listThings, listingOf } from '../src/core/listing.mjs';
 import { validate } from '../src/index.mjs';
 import { Months, monthsBack, run } from './months.mjs';
-import { EPAPER, Copy, DAY, FILE, MONTH } from './store.mjs';
-import { BASE, limits, newRules, server } from './web.mjs';
+import { CORES3, EPAPER, Copy, DAY, FILE, MONTH, spec } from './store.mjs';
+import { BASE, HOST, PREFIX, limits, newRules, server } from './web.mjs';
 
 test('the names of a listing do not keep its pages in memory', async () => {
   setFlagsFromString('--expose_gc');
@@ -542,4 +542,126 @@ test('each rule on the extent is left open when the last read of the Collection 
       assert.match(large[2], /a text of more than 10000 characters/, name);
     }
   }
+});
+
+// The glob holds an S3 key as it is, and an address holds the same key with escapes.
+const PLATFORM = { type: 'custom-s3', platform: 'https://data.example.org', bucket: 'b' };
+const placeAt = (key, path, platform = PLATFORM.platform) => listingOf(
+  { base: new URL(path, 'https://data.example.org').href },
+  { 'partition:glob': `s3://b/${key}/year=*/month=*/day=*/*.parquet`, 'storage:schemes': { b: { ...PLATFORM, platform } } },
+  spec,
+);
+
+test('a listing is used when the glob names the folder that the address reads', () => {
+  for (const [key, path] of [
+    ['x/thing=1', '/b/x/thing=1/'],
+    ['x/thing=1', '/b/x/thing%3D1/'],
+    ['x/thing=1', '/b/x/thing%3d1/'],
+    ['x/thing=1', '/b/%78/thing=1/'],
+    ['x y', '/b/x y/'],
+    ['x y', '/b/x%20y/'],
+    ['caf\u00e9', '/b/caf\u00e9/'],
+    ['caf\u00e9', '/b/caf%C3%A9/'],
+    ['caf\u00e9', '/b/caf%c3%a9/'],
+    ['\u{1f321}', '/b/%F0%9F%8C%A1/'],
+    ['x+y', '/b/x+y/'],
+    ['x+y', '/b/x%2By/'],
+    ['x#y', '/b/x%23y/'],
+    ['x?y', '/b/x%3Fy/'],
+    ['x%23y', '/b/x%2523y/'],
+    ['x%2Fy', '/b/x%252Fy/'],
+    ['x%y', '/b/x%25y/'],
+    ['x//y', '/b/x//y/'],
+  ]) assert.deepEqual(placeAt(key, path), { bucketUrl: 'https://data.example.org/b', folder: `${key}/` }, `${key} ${path}`);
+  // The platform is an address and not a key, so an escape of it is compared as it is.
+  for (const [platform, path] of [['a%23c', 'a%23c'], ['a c', 'a%20c'], ['caf\u00e9', 'caf%c3%a9']]) {
+    const bucketUrl = `https://data.example.org/${platform}/b`;
+    assert.deepEqual(placeAt('x', `/${path}/b/x/`, bucketUrl.slice(0, -2)), { bucketUrl, folder: 'x/' }, platform);
+  }
+});
+
+test('a listing is not used when the glob names another folder', () => {
+  for (const [key, path, platform] of [
+    ['x%23y', '/b/x%23y/'],
+    ['x%3Fy', '/b/x%3Fy/'],
+    ['x%2By', '/b/x%2By/'],
+    ['thing%3D1', '/b/thing%3D1/'],
+    ['x%20y', '/b/x%20y/'],
+    ['x#y', '/b/x%2523y/'],
+    ['x%2Fy', '/b/x%2Fy/'],
+    ['x%2fy', '/b/x%2fy/'],
+    ['x/y', '/b/x%2Fy/'],
+    ['x/y', '/b/x%2fy/'],
+    ['x/y', '/b%2Fx/y/'],
+    ['x', '/b/x/y/'],
+    ['x/y', '/b/y/'],
+    ['x/y/z/1/2/3/4', '/b/x/'],
+    ['x', '/c/x/'],
+    // A listing of this bucket would ask for a%23c and not for a%2523c.
+    ['x', '/a%2523c/b/x/', 'https://data.example.org/a%23c'],
+  ]) assert.match(placeAt(key, path, platform).reason ?? '', /^the Collection names .* which is not where it was read/, `${key} ${path}`);
+  for (const path of ['/b/x%/', '/b/x%zz/', '/b/x%E0%A4/', '/b%ff/x/']) {
+    assert.match(placeAt('x', path).reason ?? '', /cannot be read$/, path);
+  }
+  // The same words when the Collection names another bucket or no S3 store.
+  assert.match(placeAt('x', '/c/x%/').reason, /cannot be read$/);
+  assert.match(listingOf({ base: 'https://data.example.org/b/x%/' }, {}, spec).reason, /cannot be read$/);
+});
+
+// A host with a copy of a store below each of these keys, which the Collections of the copy name in their globs.
+const host = (stores, special = () => undefined) => {
+  const lists = [];
+  const servers = Object.entries(stores).map(([key, store]) => {
+    for (const path of store.files().filter((name) => name.endsWith('/collection.json'))) {
+      store.json(path, (d) => { d['partition:glob'] = d['partition:glob'].replace(PREFIX, `${key}/`); });
+    }
+    return [`${key}/`, server(store, { pageSize: 1000 }).fetcher];
+  });
+  const fetcher = async (href, options) => {
+    const url = new URL(href);
+    const listed = url.searchParams.get('prefix');
+    if (listed !== null) lists.push(listed);
+    const name = listed ?? decodeURIComponent(url.pathname).slice('/walkthru-earth/'.length);
+    const own = special(name, listed !== null);
+    if (own) return own;
+    const [key, answer] = servers.find(([start]) => name.startsWith(start));
+    if (listed === null) return answer(BASE + name.slice(key.length), options);
+    url.searchParams.set('prefix', PREFIX + name.slice(key.length));
+    return new Response((await (await answer(url.href, options)).text()).replaceAll(PREFIX, key));
+  };
+  return { fetcher, lists };
+};
+
+test('the copy of a Thing in a folder with another escape is not listed for it', async (t) => {
+  const forbidden = `${FILE}.json`;
+  const read = async (glob) => {
+    const [here, other] = [new Copy(t), new Copy(t)];
+    for (const end of ['json', 'parquet']) other.remove(`${FILE}.${end}`);
+    const { fetcher, lists } = host({ 'x#y': here, 'x%23y': other }, (name, listed) => (!listed && name === `x#y/${forbidden}` ? new Response('', { status: 403 }) : undefined));
+    here.json(`${EPAPER}/collection.json`, (d) => { d['partition:glob'] = d['partition:glob'].replace('x#y', glob); });
+    const report = await validate(`${HOST}/walkthru-earth/x%23y/${EPAPER}/`, { fetcher, limits: { ...limits, tries: 1 } });
+    const failed = report.findings.filter((f) => f.rule === 'OST-CRL-001');
+    assert.deepEqual([failed.length, failed.some((f) => Object.hasOwn(f, 'listed'))], [1, false], glob);
+    return [report.listing, newRules(report).includes('CRL-004'), lists];
+  };
+  assert.deepEqual(await read('x%23y'), [false, true, []]);
+  assert.deepEqual(await read('x#y'), [true, false, [`x#y/${EPAPER}/`]]);
+});
+
+test('the Things beside a linked one in a folder with another escape are not those of the root', async (t) => {
+  const [root, far] = [new Copy(t), new Copy(t)];
+  root.json('catalog.json', (d) => {
+    d.links = d.links.filter((l) => l.rel !== 'child');
+    d.links.push({ rel: 'child', href: `${HOST}/walkthru-earth/x%2523y/${EPAPER}/collection.json`, type: 'application/json', title: 'x' });
+  });
+  for (const thing of [EPAPER, CORES3]) root.remove(thing);
+  const { fetcher, lists } = host({ 'x#y': root, 'x%23y': far });
+  const report = await validate(`${HOST}/walkthru-earth/x%23y/`, { fetcher, limits });
+  assert.deepEqual([report.counts.things, report.listing, lists], [1, true, [`x%23y/${EPAPER}/`]]);
+  assert.ok(!newRules(report).includes('NAM-003'));
+});
+
+test('a root in another bucket gives no Things, whatever the folder is called', async () => {
+  const store = { base: 'https://data.example.org/c/', request: () => assert.fail('it asked for a listing') };
+  assert.deepEqual(await listThings(store, { bucketUrl: 'https://data.example.org/b', folder: 'undefined/thing=1/' }), []);
 });
