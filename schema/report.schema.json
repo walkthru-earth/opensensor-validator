@@ -3,7 +3,7 @@
   "title": "Validator report",
   "description": "What --json prints and validate() returns. New members can be added. A member of this list keeps its meaning within one major version.",
   "type": "object",
-  "required": ["tool", "spec", "target", "mode", "listing", "started", "duration_ms", "transfer", "result", "complete", "partial", "severity_changes", "counts", "summary", "findings_left_out", "findings"],
+  "required": ["tool", "spec", "target", "mode", "listing", "now", "started", "duration_ms", "transfer", "result", "complete", "partial", "severity_changes", "counts", "summary", "findings_left_out", "findings"],
   "additionalProperties": false,
   "definitions": {
     "count": { "type": "integer", "minimum": 0 },
@@ -25,6 +25,7 @@
     "target": { "type": "string" },
     "mode": { "enum": ["json", "header", "deep"] },
     "listing": { "description": "Whether every Thing that was checked could be listed. When it is false, files that no Catalog links can stay unseen. With maxMonths it speaks of the months that were checked.", "type": "boolean" },
+    "now": { "description": "The present that OST-NAM-004 compares with, in UTC. It is what the caller gave, else the clock at the start of the run.", "type": "string", "format": "date-time" },
     "started": { "type": "string", "format": "date-time" },
     "duration_ms": { "$ref": "#/definitions/count" },
     "transfer": {
@@ -38,7 +39,7 @@
       "enum": ["pass", "fail", "incomplete"]
     },
     "complete": { "description": "False when a read failed, a limit was met, a check stopped, or there was nothing to check.", "type": "boolean" },
-    "partial": { "description": "True when maxFiles left older files out or maxMonths older months. The result then speaks of the newest ones only.", "type": "boolean" },
+    "partial": { "description": "True when maxFiles left older files out or maxMonths older months, or when one of the two left out files that start more than one day after now, which OST-NAM-004 names. The result then speaks only of what was checked.", "type": "boolean" },
     "severity_changes": {
       "description": "The rules whose severity the caller changed for this run, also those with no finding. Empty for a run with the default severities.",
       "type": "object",
