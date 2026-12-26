@@ -10,7 +10,7 @@ A command and a library that check an OpenSensor store. Read [README.md](README.
 | `src/core/rules.mjs` | The rule table. `npm run rules` writes RULES.md from it |
 | `src/index.mjs` | The public API, as README.md lists it |
 | `src/core/validate.mjs` | The entry points, the options and the root Catalog |
-| `src/core/thing.mjs` | One Thing, its Catalogs, its files and the files against each other |
+| `src/core/thing.mjs` | One Thing, its Catalogs, its files and the files against each other. `newestMonths` is the walk of `maxMonths` |
 | `src/core/file.mjs` | One data file and its File Item, footer first, then rows |
 | `src/core/pages.mjs` | The guard before hyparquet, for every size and count a file claims, and the LZ4 decoder |
 | `src/core/parquet.mjs` | Footer and rows through hyparquet |
@@ -22,7 +22,8 @@ A command and a library that check an OpenSensor store. Read [README.md](README.
 | `test/http.test.mjs` | The web side, with the store of `test/web.mjs` that stands in for fetch |
 | `test/guards.test.mjs` | Hostile documents, listings, files, folders and options |
 | `test/package.test.mjs` | The files of the npm package, its `exports`, and a run from the packed files alone |
-| `test/fixtures/` | Four real files of two boards, see its README.md |
+| `test/months.test.mjs`, `test/months.mjs` | The option `maxMonths` and the limit of the findings, on a Thing of many months in memory |
+| `test/fixtures/` | Four real files of two boards and the reports of v0.1.0, see its README.md |
 
 ## Rules
 
