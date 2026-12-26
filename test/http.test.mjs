@@ -2,8 +2,10 @@
 import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
 import { test } from 'node:test';
+import { Budget, LIMITS } from '../src/core/http.mjs';
 import { EntryError, exitCodeOf, validate } from '../src/index.mjs';
 import { CORES3, Copy, DAY, EPAPER, FILE, MONTH } from './store.mjs';
+import { Months, monthsBack } from './months.mjs';
 import { BASE, HOST, limits, newRules, server } from './web.mjs';
 
 test('the web store gives the findings of the local folder', async (t) => {
@@ -146,6 +148,18 @@ test('a wait that ends by itself leaves nothing on the signal', async (t) => {
   assert.equal(getEventListeners(signal, 'abort').length, 0);
 });
 
+test('a wait that was ended leaves no timer, which would keep the process alive', async () => {
+  const timers = () => process.getActiveResourcesInfo().filter((name) => name === 'Timeout').length;
+  const control = new AbortController();
+  const before = timers();
+  const wait = new Budget(LIMITS, control.signal).wait(5000);
+  assert.equal(timers(), before + 1);
+  control.abort();
+  await wait;
+  assert.equal(timers(), before);
+  await assert.rejects(new Budget(LIMITS, control.signal).wait(5000), { name: 'AbortError' });
+});
+
 test('the time limit of the run ends the wait before the next try', async (t) => {
   const special = (url) => (url.pathname.endsWith('data_0315.json') ? new Response('', { status: 503 }) : undefined);
   const { fetcher, seen } = server(new Copy(t), { special });
@@ -183,4 +197,30 @@ test('a root below an odd escape can link a Thing that has a listing', async (t)
     fetcher: (href, init) => server(store, { special }).fetcher(href.replace(`${ODD}store/`, ''), init), limits,
   });
   assert.equal(report.counts.data_files, 1);
+});
+
+test('the newest months are checked with a long description and below an odd escape', async () => {
+  const store = new Months(monthsBack('2026-12', 5));
+  const collection = JSON.parse(store.read(`${EPAPER}/collection.json`));
+  collection.description = 'A sensor on a roof. '.repeat(600);
+  store.set('collection.json', collection);
+  const { fetcher } = server(store);
+  const target = `${BASE}${EPAPER}/`;
+  const options = { mode: 'json', maxMonths: 2, limits };
+  const listed = await validate(target, { ...options, fetcher });
+  assert.deepEqual([listed.result, listed.partial, listed.counts.items, newRules(listed)], ['pass', true, 2, ['CRL-012']]);
+  const odd = await validate(target.replace(`${HOST}/`, `${HOST}/${ODD}`), { ...options, fetcher: below(fetcher) });
+  assert.deepEqual([odd.result, odd.partial, odd.counts.items, newRules(odd)], ['pass', true, 2, ['CRL-004', 'CRL-012']]);
+});
+
+test('an abort and the time limit end a wait in a check of the newest months', async () => {
+  const store = new Months(monthsBack('2026-12', 5));
+  const special = (url) => (url.searchParams.get('prefix')?.includes('month=12') || url.pathname.endsWith('data_0000.json') ? new Response('', { status: 503 }) : undefined);
+  const options = { mode: 'json', maxMonths: 2, fetcher: server(store, { special }).fetcher };
+  const start = performance.now();
+  await assert.rejects(validate(`${BASE}${EPAPER}/`, { ...options, limits: { waitMs: 8000 }, signal: AbortSignal.timeout(300) }), { name: 'TimeoutError' });
+  const report = await validate(`${BASE}${EPAPER}/`, { ...options, limits: { waitMs: 8000, totalMs: 500 } });
+  assert.equal(report.result, 'incomplete');
+  assert.ok(newRules(report).includes('CRL-002'));
+  assert.ok(performance.now() - start < 5000);
 });

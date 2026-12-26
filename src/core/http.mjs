@@ -56,7 +56,7 @@ export class Budget {
     if (this.bytes >= this.limits.totalBytes) throw new Stopped(`the run reached its limit of ${this.limits.totalBytes} bytes`);
   }
 
-  // Waits before the next try. An abort and the end of the run end the wait at once, and check then throws.
+  // Waits before the next try. An abort and the end of the run end the wait at once, and the next try then throws.
   async wait(ms) {
     this.check();
     const { signal } = this;
@@ -70,7 +70,6 @@ export class Budget {
       const timer = setTimeout(finish, Math.min(ms, this.end - Date.now() + 1));
       signal?.addEventListener('abort', finish);
     });
-    this.check();
   }
 }
 

@@ -297,7 +297,8 @@ export const checkPages = (bytes, metadata, limits, tick = () => {}) => {
         else throw new TooLarge(`the tool does not read the encoding ${facts.encoding}`);
       }
       if (values !== Number(group.num_rows)) broken(`column ${leaf.name} holds ${values} values in a row group of ${group.num_rows} rows`);
-      // The list of encodings is not compared, since DuckDB leaves out those of the levels and of the dictionary page.
+      // The list of encodings is not compared, since DuckDB and fastparquet leave out that of the levels, and DuckDB
+      // that of the dictionary page too.
       if (Number(chunk.num_values) !== values) broken(`the footer says that column ${leaf.name} holds ${chunk.num_values} values, its pages hold ${values}`);
     });
   }

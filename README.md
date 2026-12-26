@@ -30,7 +30,7 @@ The target is a store, one Thing folder, or its `catalog.json` or `collection.js
 | --- | --- | --- |
 | `--mode json` | The STAC documents, README.md and AGENTS.md | Broken documents, missing links, missing files, wrong names |
 | `--mode header`, the default | Also the footer of each Parquet file, by an HTTP range request | Wrong columns, field ids, types, keys, row counts, times, statistics, and files that do not fit their File Item |
-| `--mode deep` | Also every row | A changed byte, wrong rows, wrong means, and any difference from the File Item the profile builds |
+| `--mode deep` | Also every row | A changed byte, a page that does not fit its CRC, a column whose pages do not hold the number of values that the footer says, wrong rows, wrong means, and any difference from the File Item the profile builds |
 
 [RULES.md](RULES.md) has every rule, its mode and its source. `--help` has every option.
 

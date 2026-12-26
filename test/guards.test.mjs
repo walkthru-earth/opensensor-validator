@@ -306,6 +306,8 @@ test('a link at the root is reported as one in a Thing folder is', async (t) => 
   const store = new Copy(t);
   writeFileSync(store.at('.DS_Store'), 'x');
   writeFileSync(store.at('notes.txt'), 'x');
+  // A folder with another name is no Thing.
+  mkdirSync(store.at('maps'));
   assert.deepEqual(newRules(await validate(store.root)), []);
 });
 
