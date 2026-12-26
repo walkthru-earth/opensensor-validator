@@ -4,12 +4,23 @@ What a caller sees. The pinned commit of stac-opensensor is in `spec.json`.
 
 ## Unreleased
 
+- The new rule `OST-NAM-004`, a warning. It names each data file, or the day, month or year folder, that starts more than one
+  day after the time of the run.
+- With `maxFiles` or `maxMonths` such files are no longer read and take no place of the present ones. `partial` is then true,
+  also with no `OST-CRL-003` and no `OST-CRL-012`. A Thing that has only such files gives `OST-CRL-009` and `incomplete`.
+  When such files were left out, `OST-SER-004` is not reported, and `OST-LNK-005` is not when `updated` is after the margin.
+  An `OST-COL-008` becomes an `OST-CRL-008`, and the result is then `incomplete` and not `fail`. Without a listing the links
+  to such files and folders are asked for, at most 20 for each Thing with the other late reads, so that a dead one is still
+  `OST-LNK-001`.
+- The new option `now`, and `--now` for the command, gives the time of the run. The default is the clock.
+- The report has the new member `now`. A copy of `report.schema.json` needs an update.
 - A finding can have the new member `listed`, which is only ever `false`. A full listing of the Thing then does not have the
   file that the finding is about. `OST-CRL-001` has it for a File Item that a month Catalog links, for the data file of
   such an Item, for the File Item of a listed data file and for a year or month Catalog that its parent links. A Catalog
   whose link is known to be newer than the listing does not have it. The `OST-CRL-008` that names the first of the linked
-  documents that were not read has it too, also when that is a Catalog. The rules, the severities, the counts and the result stay as they were. A copy
-  of `report.schema.json` needs an update, since the old one allows no new member in a finding.
+  documents that were not read has it too, also when that is a Catalog. The rules, the severities, the counts and the
+  result stay as they were. A copy of `report.schema.json` needs an update, since the old one allows no new member in a
+  finding.
 - When the last read of the Collection fails, `OST-COL-003`, `OST-COL-004`, `OST-COL-005` and `OST-COL-008` are no longer
   decided by the read before it. A fault that the failed read could explain gives `OST-CRL-008` at the Collection, which
   says that the extent or the template was not judged. The run is not complete. When the last Collection is over a limit of

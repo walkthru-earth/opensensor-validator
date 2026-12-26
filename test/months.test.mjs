@@ -50,7 +50,7 @@ for (const list of LISTS) {
   });
 
   test(`the change of a year, ${kind}`, async () => {
-    const { asked, report, rules } = await run(make(16, 1, '2027-01'), { list, mode: 'json', maxMonths: 2 });
+    const { asked, report, rules } = await run(make(16, 1, '2027-01'), { list, mode: 'json', maxMonths: 2, now: '2027-02-01T00:00:00Z' });
     assert.deepEqual(monthsIn(asked), ['year=2027/month=01', 'year=2026/month=12']);
     assert.deepEqual(asked.filter(isFile), ['year=2027/month=01/day=23/data_0000.json', 'year=2026/month=12/day=23/data_0000.json']);
     assert.deepEqual(rules, without(list, 'CRL-012'));
@@ -138,7 +138,7 @@ test('a new month with files and no Catalog is found with a listing', async () =
   const year = make(1, 1, '2027-01');
   year.remove('year=2027/catalog.json');
   year.remove('year=2027/month=01/catalog.json');
-  assert.deepEqual((await run(year, { mode: 'json', maxMonths: 1 })).rules, ['LNK-001', 'LNK-003']);
+  assert.deepEqual((await run(year, { mode: 'json', maxMonths: 1, now: '2027-02-01T00:00:00Z' })).rules, ['LNK-001', 'LNK-003']);
 });
 
 test('the links of a month are compared with its listing', async () => {
@@ -412,7 +412,9 @@ test('hostile links of a Collection and a Catalog cost a few reads', async () =>
   const link = (href) => ({ rel: 'child', href, type: 'application/json', title: 'x' });
   const store = make(2);
   store.json('collection.json', (d) => { for (let i = 0; i < 9000; i += 1) d.links.push(link(`./year=${String(9999 - i)}/catalog.json`)); });
-  const dead = await run(store, { list: false, mode: 'json', maxMonths: 1 });
+  // All of these years are before this time. test/future.test.mjs has them after it.
+  const now = '9999-12-31T00:00:00Z';
+  const dead = await run(store, { list: false, mode: 'json', maxMonths: 1, now });
   assert.ok(dead.asked.length < 40, `${dead.asked.length} reads`);
   assert.notEqual(dead.report.result, 'pass');
   assert.equal(dead.report.complete, false);
@@ -438,10 +440,10 @@ test('hostile links of a Collection and a Catalog cost a few reads', async () =>
   assert.equal(report.partial, true);
 });
 
-test('months of the future with nothing in them never give a pass', async () => {
+test('newest months with nothing in them never give a pass', async () => {
   const store = make(2);
   for (const month of ['10', '11', '12']) store.set(`year=9998/month=${month}/x.txt`, 'x');
-  const { report, rules } = await run(store, { mode: 'json', maxMonths: 3 });
+  const { report, rules } = await run(store, { mode: 'json', maxMonths: 3, now: '9999-01-01T00:00:00Z' });
   assert.ok(rules.includes('CRL-009') && rules.includes('CRL-012'));
   assert.equal(report.complete, false);
 });
