@@ -49,12 +49,16 @@ export const parsePage = (xml) => {
   return { objects, folders, next: more === 'true' ? next : undefined };
 };
 
+// A Thing has one folder for each year and a year has 12. So one level of them never needs many pages.
+const LEVEL_PAGES = 10;
+
 // Lists one prefix of a bucket. access is what accessOf of the spec gives, bucketUrl ends without a slash.
-const list = async (store, bucketUrl, prefix, delimiter) => {
+const list = async (store, bucketUrl, prefix, delimiter, most = Infinity) => {
   const objects = [];
   const folders = [];
   let token;
   for (let page = 0; ; page += 1) {
+    if (page >= most) throw new TooLarge(`one level of the listing has more than ${most} pages`);
     if (page >= store.budget.limits.listPages) throw new Stopped(`the listing has more than ${page} pages`);
     const query = new URLSearchParams({ 'list-type': '2', prefix });
     if (delimiter) query.set('delimiter', '/');
@@ -103,6 +107,33 @@ export const listThing = async (store, { bucketUrl, folder }) => {
   const { objects } = await list(store, bucketUrl, folder, false);
   return new Map(objects.filter(({ key }) => key.startsWith(folder) && key !== folder).map(({ key, size }) => [key.slice(folder.length), size]));
 };
+
+// One folder of a Thing, for a run of the newest months. path is '' or a year or month folder with a slash at its end.
+// The Thing was listed before its years and months, so a refusal or an empty answer for one of these is not a true one.
+const listPart = async (store, { bucketUrl, folder }, path, oneLevel) => {
+  const start = folder + path;
+  let found;
+  try {
+    found = await list(store, bucketUrl, start, oneLevel, oneLevel ? LEVEL_PAGES : undefined);
+  } catch (e) {
+    if (e instanceof NoListing && path !== '') throw new Unread(`the store lists the Thing and not ${path}, ${e.message}`);
+    throw e;
+  }
+  const keys = found.objects.map(({ key }) => key).filter((key) => key.startsWith(start));
+  const folders = [...new Set(found.folders)].filter((name) => name.startsWith(start) && name !== start);
+  if (keys.length + folders.length === 0) throw new Unread(`the listing has nothing in ${path || 'the Thing'}`);
+  return { files: keys.filter((key) => key !== start).map((key) => key.slice(folder.length)), folders: folders.map((name) => name.slice(folder.length)) };
+};
+
+// The files and the folders that are directly in a folder of a Thing. A folder keeps no slash at its end.
+export const listLevel = async (store, place, path) => {
+  const { files, folders } = await listPart(store, place, path, true);
+  if ([...files, ...folders.map((name) => name.slice(0, -1))].some((name) => name.slice(path.length).includes('/'))) throw new Unread('the listing does not stop at one level');
+  return { files, folders: folders.map((name) => name.slice(0, -1)) };
+};
+
+// Every file below a month folder of a Thing.
+export const listMonth = async (store, place, path) => (await listPart(store, place, path, false)).files;
 
 // The thing= folders beside this Thing.
 export const listThings = async (store, { bucketUrl, folder }) => {

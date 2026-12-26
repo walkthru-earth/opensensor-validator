@@ -195,7 +195,7 @@ test('a rule with very many findings keeps a part of them and the count of all',
     const report = await web(store, {}, { special });
     assert.equal(report.findings.filter((f) => f.rule === rule).length, 1000);
     assert.equal(report.summary.by_rule[rule], 1100);
-    assert.deepEqual(report.findings_left_out, { [rule]: 100 });
+    assert.deepEqual(report.findings_left_out, { [rule]: { board: 100 } });
     assert.equal(report.result, result);
     assert.match(textOf(report, { all: true }), /and 100 more, which the report leaves out/);
   }
@@ -206,7 +206,7 @@ test('findings that are left out still decide the result', () => {
     const report = new Report();
     for (let i = 0; i < 2500; i += 1) for (let twice = 0; twice < 2; twice += 1) report.add(rule, `file ${i}`, 'x');
     const { findings, summary, ...rest } = report.finish({});
-    assert.deepEqual([findings.length, rest.result, rest.complete, rest.findings_left_out], [1000, result, complete, { [`OST-${rule}`]: 1500 }]);
+    assert.deepEqual([findings.length, rest.result, rest.complete, rest.findings_left_out], [1000, result, complete, { [`OST-${rule}`]: { board: 1500 } }]);
     assert.equal(summary.by_rule[`OST-${rule}`], 2500);
     assert.equal(summary.error + summary.info, 2500);
   }

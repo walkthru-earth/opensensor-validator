@@ -203,6 +203,17 @@ test('--max-files checks the newest files and says so', async (t) => {
   seen.add('CRL-003');
 });
 
+test('--max-months checks the newest months and says so', async (t) => {
+  const store = new Copy(t);
+  const old = `${EPAPER}/year=2026/month=11/day=23`;
+  mkdirSync(store.at(old), { recursive: true });
+  store.write(`${old}/data_0000.parquet`, 'x');
+  const report = await validate(store.root, { maxMonths: 1 });
+  assert.deepEqual(newRules(report), ['CRL-012']);
+  assert.deepEqual([report.counts.data_files, report.result, report.partial], [4, 'pass', true]);
+  seen.add('CRL-012');
+});
+
 test('a limit gives an incomplete result and exit code 2', async () => {
   const report = await validate(FIXTURE, { limits: { totalBytes: 50_000 } });
   assert.equal(report.result, 'incomplete');
