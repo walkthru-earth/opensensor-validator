@@ -55,6 +55,23 @@ export class Budget {
     if (Date.now() >= this.end) throw new Stopped(`the run reached its limit of ${this.limits.totalMs / 1000} seconds`);
     if (this.bytes >= this.limits.totalBytes) throw new Stopped(`the run reached its limit of ${this.limits.totalBytes} bytes`);
   }
+
+  // Waits before the next try. An abort and the end of the run end the wait at once, and check then throws.
+  async wait(ms) {
+    this.check();
+    const { signal } = this;
+    await new Promise((done) => {
+      const finish = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', finish);
+        done();
+      };
+      // One more, since a timer can fire just before its time.
+      const timer = setTimeout(finish, Math.min(ms, this.end - Date.now() + 1));
+      signal?.addEventListener('abort', finish);
+    });
+    this.check();
+  }
 }
 
 // A name of the machine itself or of a local network, or any IP address. A public store has a public name.
@@ -152,7 +169,7 @@ export class HttpStore {
         if (e instanceof Stopped || e instanceof TooLarge) throw e;
         const known = e instanceof Unread;
         if ((known && !e.retry) || left <= 0) throw known ? e : new Unread(`no answer, ${e.cause?.code ?? e.name}`);
-        await new Promise((done) => { setTimeout(done, limits.waitMs); });
+        await this.budget.wait(limits.waitMs);
       }
     }
   }

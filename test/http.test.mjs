@@ -1,5 +1,6 @@
 // A public store over https, with a stand-in for fetch, so no test needs a network.
 import assert from 'node:assert/strict';
+import { getEventListeners } from 'node:events';
 import { test } from 'node:test';
 import { EntryError, exitCodeOf, validate } from '../src/index.mjs';
 import { CORES3, Copy, DAY, EPAPER, FILE, MONTH } from './store.mjs';
@@ -123,4 +124,63 @@ test('a target that cannot be read is an error of the call', async (t) => {
   for (const target of ['http://data.source.coop/x/', 'https://10.0.0.1/x/', 'https://user:pw' + '@example.org/', `${BASE}catalog.json?x=1`, `${BASE}nothing/`, 's3://bucket/x', '/no/such/folder']) {
     await assert.rejects(validate(target, { fetcher, limits }), EntryError, target);
   }
+});
+
+test('an abort ends the wait before the next try', async (t) => {
+  const special = () => new Response('', { status: 503 });
+  const { fetcher, seen } = server(new Copy(t), { special });
+  const control = new AbortController();
+  setTimeout(() => control.abort(new Error('enough')), 50);
+  const start = performance.now();
+  await assert.rejects(validate(BASE, { fetcher, signal: control.signal, limits: { waitMs: 5000 } }), /enough/);
+  assert.ok(performance.now() - start < 2000);
+  assert.equal(seen.length, 1);
+});
+
+test('a wait that ends by itself leaves nothing on the signal', async (t) => {
+  let left = 3;
+  const special = () => (left-- > 0 ? new Response('', { status: 503 }) : undefined);
+  const { signal } = new AbortController();
+  const report = await validate(BASE, { fetcher: server(new Copy(t), { special }).fetcher, signal, limits: { waitMs: 1, tries: 4 } });
+  assert.equal(report.result, 'pass');
+  assert.equal(getEventListeners(signal, 'abort').length, 0);
+});
+
+test('the time limit of the run ends the wait before the next try', async (t) => {
+  const special = (url) => (url.pathname.endsWith('data_0315.json') ? new Response('', { status: 503 }) : undefined);
+  const { fetcher, seen } = server(new Copy(t), { special });
+  const start = performance.now();
+  const report = await validate(BASE, { fetcher, limits: { waitMs: 8000, totalMs: 1000 } });
+  assert.ok(performance.now() - start < 4000);
+  assert.deepEqual(newRules(report), ['CRL-002']);
+  assert.equal(report.result, 'incomplete');
+  assert.equal(seen.filter(({ href }) => href.endsWith('data_0315.json')).length, 1);
+});
+
+// Serves the copy below a folder whose name is one byte that is not UTF-8.
+const ODD = '%FF/';
+const below = (fetcher) => (href, init) => fetcher(href.replace(ODD, ''), init);
+
+test('an odd escape in a parent folder does not stop the check', async (t) => {
+  const { fetcher } = server(new Copy(t));
+  const base = BASE.replace(`${HOST}/`, `${HOST}/${ODD}`);
+  for (const [target, things] of [[`${EPAPER}/`, 1], [`${EPAPER}/collection.json`, 1], ['', 2]]) {
+    const report = await validate(base + target, { fetcher: below(fetcher), limits });
+    assert.equal(report.result, 'pass', target);
+    assert.equal(report.counts.things, things, target);
+    assert.deepEqual(newRules(report), ['CRL-004', 'LNK-005'], target);
+  }
+});
+
+test('a root below an odd escape can link a Thing that has a listing', async (t) => {
+  const store = new Copy(t);
+  const root = JSON.stringify({
+    ...JSON.parse(store.read('catalog.json')),
+    links: [{ rel: 'child', href: `${BASE}${CORES3}/collection.json`, type: 'application/json', title: 'Site1' }],
+  });
+  const special = (url) => (url.host === 'network.example.org' ? new Response(url.pathname === '/catalog.json' ? root : '', { status: url.pathname === '/catalog.json' ? 200 : 404 }) : undefined);
+  const report = await validate(`https://network.example.org/${ODD}store/`, {
+    fetcher: (href, init) => server(store, { special }).fetcher(href.replace(`${ODD}store/`, ''), init), limits,
+  });
+  assert.equal(report.counts.data_files, 1);
 });
