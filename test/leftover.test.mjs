@@ -166,6 +166,40 @@ test('a File Item that came to a leftover after the listing is a future one', as
   }
 });
 
+test('a future folder with links that could not be read is not said to have files', async () => {
+  const start = 'more than one day after the time of the run';
+  for (const [month, folder] of [[YEAR, 'year=2027/'], [LATER, `${LATER}/`]]) {
+    for (const status of [403, 500]) {
+      for (const options of [{}, ...PART]) {
+        const name = JSON.stringify([folder, status, options]);
+        // unread are the File Items whose read fails. The others are gone or, when one is there, came after the listing.
+        const text = async (store, unread, hidden) => {
+          const special = (url) => (unread.some((end) => url.pathname.endsWith(`${month}/day=23/${end}`)) ? new Response('', { status }) : undefined);
+          const files = store.files();
+          const { fetcher } = server({ files: () => files, read: (path) => store.read(path) }, { pageSize: 1000, special: (url, headers) => {
+            if (hidden && url.pathname.endsWith(hidden)) return new Response(hidden.endsWith('.json') ? item : 'x');
+            return special(url, headers);
+          } });
+          const report = await validate(`${BASE}${EPAPER}/`, { mode: 'json', now: NOW, limits, fetcher, ...options });
+          assert.deepEqual(named(report), [folder], name);
+          assert.deepEqual([report.partial, report.complete], [options.maxFiles !== undefined || options.maxMonths !== undefined, unread.length === 0], name);
+          return of(report, 'NAM-004')[0].message;
+        };
+        const full = new Months([month, ...monthsBack('2026-10', 2)], 2);
+        const item = full.read(`${EPAPER}/${month}/day=23/data_0000.json`);
+        const stale = leftover(month, { isStale: true });
+        assert.equal(await text(stale, ['data_0000.json', 'data_0015.json']), `2 linked File Items of the folder could not be read, and it starts ${start}`, name);
+        assert.equal(await text(stale, ['data_0015.json']), `1 linked File Item of the folder could not be read, and it starts ${start}`, name);
+        // One that came after the listing was read, so the text of a folder with files stays.
+        const plain = options.maxFiles === undefined && options.maxMonths === undefined ? '' : ', so it was not looked into';
+        assert.equal(await text(stale, [], `${month}/day=23/data_0000.json`), `the folder has 1 file and starts ${start}${plain}`, name);
+        // Files of the listing are counted as before, also when a read of one fails.
+        assert.match(await text(full, []), new RegExp(`^the folder (has 2 files and )?starts ${start}${plain}$`), name);
+      }
+    }
+  }
+});
+
 test('very many leftovers cost a few reads, and those that were not looked at are named', async (t) => {
   const store = leftover(YEAR);
   const from = store.files().filter((path) => path.startsWith(`${EPAPER}/year=2027/`)).map((path) => path.slice(EPAPER.length + 1));

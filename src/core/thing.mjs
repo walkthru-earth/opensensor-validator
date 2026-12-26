@@ -213,20 +213,23 @@ const notAsked = ({ laterLinks }, at) => {
   return mine === 0 ? '' : `. ${mine} of its linked documents ${mine === 1 ? 'was' : 'were'} not asked for, ${open.length} in the whole Thing`;
 };
 // count is the number of files that are known, or undefined for a folder that is only known by its name. isLinked says that
-// there is no listing of it, so that only a link names it. With maxFiles or maxMonths no file of it is checked.
-const reportFuture = (run, store, at, { count, isLinked }) => {
+// there is no listing of it, so that only a link names it. With maxFiles or maxMonths no file of it is checked. unread is
+// the number of its linked File Items whose read failed. The listing does not have them, so they are not said to be files.
+const reportFuture = (run, store, at, { count, unread = 0, isLinked }) => {
   const { report, options, future } = run;
   const isFile = at.split('/').length === 4;
-  const what = isFile ? 'the file starts' : count === undefined ? 'the folder starts' : `the folder has ${count} ${count === 1 ? 'file' : 'files'} and starts`;
+  const isUnread = !isFile && unread > 0;
+  const what = isFile ? 'the file starts' : isUnread ? `${unread} linked ${unread === 1 ? 'File Item' : 'File Items'} of the folder could not be read, and it starts` : count === undefined ? 'the folder starts' : `the folder has ${count} ${count === 1 ? 'file' : 'files'} and starts`;
   const text = (ms) => new Date(ms).toISOString();
-  report.add('NAM-004', store.label(isFile ? `${at}.parquet` : `${at}/`), `${what} more than one day after the time of the run${isPart(options) ? ', so it was not looked into' : ''}${isLinked ? '. It is known from a link only' : ''}`, { expected: `${text(future.latest)} at the latest`, actual: text(startOf(at)), endOf: isLinked ? () => notAsked(run, at) : undefined });
+  report.add('NAM-004', store.label(isFile ? `${at}.parquet` : `${at}/`), `${what} more than one day after the time of the run${isPart(options) && !isUnread ? ', so it was not looked into' : ''}${isLinked ? '. It is known from a link only' : ''}`, { expected: `${text(future.latest)} at the latest`, actual: text(startOf(at)), endOf: isLinked ? () => notAsked(run, at) : undefined });
   if (!isPart(options)) return;
   run.hasFuture = true;
   report.leftFuture = true;
 };
 // Reports the files that start after the margin, and gives those that are checked. With maxFiles or maxMonths these are the
-// present ones only, so that no file of the future takes the place of one.
-const takePresent = (run, store, stems, isLinked = false) => {
+// present ones only, so that no file of the future takes the place of one. unread has the stems of those whose File Item
+// could not be read.
+const takePresent = (run, store, stems, isLinked = false, unread = []) => {
   const counts = new Map();
   const present = stems.filter((stem) => {
     const at = futureAt(run, stem);
@@ -236,7 +239,7 @@ const takePresent = (run, store, stems, isLinked = false) => {
     }
     return at === undefined;
   });
-  for (const [at, count] of counts) reportFuture(run, store, at, { count, isLinked });
+  for (const [at, count] of counts) reportFuture(run, store, at, { count, unread: unread.filter((stem) => futureAt(run, stem) === at).length, isLinked });
   return isPart(run.options) ? present : stems;
 };
 // The same for a year or month folder that is only known by its name. Only for maxFiles and maxMonths.
@@ -604,7 +607,8 @@ const checkGone = async (run, store, gone, { pairs, stemsOf, hint }) => {
 
   const stems = new Set(stemsOf());
   const before = stems.size;
-  for (const stem of takePresent(run, store, late.map((one) => one.stem))) stems.add(stem);
+  const unread = late.map((one) => one.stem).filter((stem) => report.has('CRL-001', store.label(`${stem}.json`)));
+  for (const stem of takePresent(run, store, late.map((one) => one.stem), false, unread)) stems.add(stem);
   const newest = options.maxFiles === undefined ? stems : new Set([...stems].sort().slice(-options.maxFiles));
   const fresh = late.filter(({ stem, pair }) => !pair && newest.has(stem));
   await pool(fresh, options.concurrency, async ({ stem, doc, undated }) => { pairs.push(await checkPair(run, store, stem, { hint, late: { doc, isUnlisted: unlistedAt(`${stem}.parquet`, { undated }) } })); });
