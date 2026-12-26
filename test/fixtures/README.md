@@ -16,3 +16,11 @@ is filled up with values nobody needs. This is the command.
 ```sql
 copy (select (range % 9)::int x from range(90)) to 'duckdb-padded.parquet' (format parquet, compression lz4_raw)
 ```
+
+`pyarrow-crc.parquet` is not of a board either. pyarrow 27.0.0 wrote it on 2026-12-26, to test the checksum of a page, which
+the boards and DuckDB do not write. This is the code.
+
+```python
+t = pa.table({'x': pa.array([None if i % 7 == 0 else i % 9 for i in range(90)], pa.int32())})
+pq.write_table(t, 'pyarrow-crc.parquet', compression='lz4', data_page_version='2.0', write_page_checksum=True)
+```

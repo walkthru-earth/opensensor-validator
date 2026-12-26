@@ -5,12 +5,13 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { crc32 } from 'node:zlib';
 import { parquetMetadata } from 'hyparquet';
 import { ByteWriter } from 'hyparquet-writer';
 import { writeMetadata } from 'hyparquet-writer/src/metadata.js';
 import { LIMITS, Stopped, TooLarge, isPublicHttps } from '../src/core/http.mjs';
 import { parsePage } from '../src/core/listing.mjs';
-import { checkPages, skimStruct, unpackLz4 } from '../src/core/pages.mjs';
+import { checkPages, rangeOf, skimStruct, unpackLz4 } from '../src/core/pages.mjs';
 import { readRows } from '../src/core/parquet.mjs';
 import { EntryError, exitCodeOf, textOf, validate } from '../src/index.mjs';
 import { loadSpec } from '../src/node/spec.mjs';
@@ -293,6 +294,21 @@ test('a Thing folder that is a link and that no Catalog names is still reported'
   incomplete(await validate(store.root), ['CRL-011']);
 });
 
+test('a link at the root is reported as one in a Thing folder is', async (t) => {
+  for (const [name, target] of [['notes.txt', 'catalog.json'], ['maps', EPAPER], ['.DS_Store', 'catalog.json'], ['gone', 'nothing']]) {
+    const store = new Copy(t);
+    symlinkSync(store.at(target), store.at(name));
+    const report = await validate(store.root);
+    incomplete(report, ['CRL-011'], name);
+    assert.deepEqual(report.findings.filter((f) => f.rule === 'OST-CRL-011').map((f) => f.path), [name]);
+  }
+  // A real file that nothing names is no link.
+  const store = new Copy(t);
+  writeFileSync(store.at('.DS_Store'), 'x');
+  writeFileSync(store.at('notes.txt'), 'x');
+  assert.deepEqual(newRules(await validate(store.root)), []);
+});
+
 test('a pipe does not hang the tool', async (t) => {
   const store = new Copy(t);
   for (const path of [item, 'catalog.json']) {
@@ -566,6 +582,55 @@ test('a text of many characters is not compared with a pattern', async (t) => {
   assert.equal(faultsIn(await validate(store.root), 'OST-COL-001', collection), 2);
 });
 
+test('a long description is read, wherever it is, and takes no time', async (t) => {
+  const long = 'A sensor on a roof. '.repeat(600);
+  const store = new Copy(t);
+  store.json(collection, (d) => {
+    d.description = long;
+    d.providers[0].description = long;
+    const [column] = d.item_assets.data['table:columns'];
+    Object.assign(column, { description: long, 'opensensor:description_i18n': { ar: long } });
+  });
+  for (const path of ['catalog.json', `${MONTH}/catalog.json`]) store.json(path, (d) => { d.description = long; });
+  assert.deepEqual(newRules(await validate(store.root)), []);
+  // The texts that a pattern looks at from every character are hostile ones here, near the limit of a document.
+  for (const text of [' '.repeat(1_900_000), `a@${'.'.repeat(1_900_000)}@`, '\u0001'.repeat(300_000)]) {
+    for (const [path, edit] of [
+      [collection, (d) => { d.description = text; }],
+      [collection, (d) => { d.providers[0].description = text; }],
+      [collection, (d) => { Object.assign(d.item_assets.data['table:columns'][0], { description: text }); }],
+      [collection, (d) => { Object.assign(d.item_assets.data['table:columns'][0], { 'opensensor:description_i18n': { ar: text } }); }],
+      [collection, (d) => { Object.values(d['storage:schemes'])[0].description = text; }],
+      ['catalog.json', (d) => { d.description = text; }],
+      [item, (d) => { d.properties.description = text; }],
+      [item, (d) => { d.assets.data.description = text; }],
+    ]) {
+      const other = new Copy(t);
+      other.json(path, edit);
+      const start = performance.now();
+      const report = await validate(other.root, { mode: 'deep' });
+      assert.ok(performance.now() - start < 3000, `it took ${Math.round(performance.now() - start)} ms`);
+      assert.ok(!newRules(report).includes('CRL-008'), `${path} ${edit}`);
+    }
+  }
+});
+
+test('only the text of a description has no limit of its own', async (t) => {
+  const long = 'x'.repeat(10_001);
+  for (const edit of [
+    (d) => { d.title = long; },
+    (d) => { d.description = { en: long }; },
+    (d) => { d.description = [long]; },
+    (d) => { d['opensensor:description_i18n'] = { ar: { x: long } }; },
+    (d) => { d['opensensor:title_i18n'] = { ar: long }; },
+  ]) {
+    const store = new Copy(t);
+    store.json(collection, edit);
+    const report = await validate(store.root, { mode: 'json' });
+    assert.match(report.findings.find((f) => f.rule === 'OST-CRL-008')?.message ?? '', /text of more than 10000 characters/, String(edit));
+  }
+});
+
 test('an extent that starts millions of years ago does not end the process', (t) => {
   // The spec makes one link for each year. A short text can stand for any number of them.
   const store = new Copy(t);
@@ -600,7 +665,7 @@ const varint = (value) => {
   } while (left > 0n);
   return out;
 };
-const number = (value) => varint(BigInt(value) * 2n);
+const number = (value) => varint(value < 0 ? BigInt(value) * -2n - 1n : BigInt(value) * 2n);
 const i32 = (value) => [0x15, ...number(value)];
 const pageOf = (body, { size = body.length, count = 90, encoding = 0 } = {}) => [
   ...i32(0), ...i32(size), ...i32(body.length), 0x2c, ...i32(count), ...i32(encoding), ...i32(3), ...i32(3), 0, 0, ...body,
@@ -663,14 +728,14 @@ const v1 = (count, encoding) => [...i32(count), ...i32(encoding), ...i32(3), ...
 const v2 = (count, encoding, { nulls = 0, rows = count, levels: bytes = 0, plain = false } = {}) => [...[count, nulls, rows, encoding].flatMap(i32), ...(Array.isArray(bytes) ? bytes : i32(bytes)), ...i32(0), ...(plain ? [0x12] : []), 0];
 const dictionary = (count) => [...i32(count), ...i32(PLAIN), 0];
 // type is 0 for a data page, 2 for a dictionary page and 3 for a data page of version 2. headers are [field, bytes].
-const rawPage = (type, headers, body, { packed = i32(body.length) } = {}) => {
-  let last = 3;
+const rawPage = (type, headers, body, { packed = i32(body.length), crc } = {}) => {
+  let last = crc === undefined ? 3 : 4;
   const structs = headers.flatMap(([field, bytes]) => {
     const head = ((field - last) << 4) | 12;
     last = field;
     return [head, ...bytes];
   });
-  return [...i32(type), ...i32(body.length), ...packed, ...structs, 0, ...body];
+  return [...i32(type), ...i32(body.length), ...packed, ...(crc === undefined ? [] : i32(crc)), ...structs, 0, ...body];
 };
 const HUGE = [0x80, 0x84, 0xaf, 0xbf, 1]; // the head of a run of 200 million values
 const cell = (name, page, more = {}) => ({ name, page, type: 'INT32', repetition_type: 'REQUIRED', ...more });
@@ -789,6 +854,14 @@ for (const [name, file, rule, says] of [
     'PQT-001', /a level that is not 0 or 1/],
   ['levels in the old packed encoding', fileOf([cell('x', rawPage(0, [[5, [...i32(2), ...i32(PLAIN), ...i32(4), ...i32(3), 0]]], [2, 0, 0, 0, 4, 1, ...Array(8).fill(1)]), { repetition_type: 'OPTIONAL' })], 2),
     'CRL-008', /levels in the encoding BIT_PACKED/],
+  ['a chunk that says it has fewer values than its pages', fileOf([cell('x', two)], 2, (m) => { m.row_groups[0].columns[0].meta_data.num_values = 1n; }),
+    'PQT-001', /the footer says that column x holds 1 values, its pages hold 2/],
+  ['a chunk that says it has more values than its pages', fileOf([cell('x', two)], 2, (m) => { m.row_groups[0].columns[0].meta_data.num_values = 3n; }),
+    'PQT-001', /the footer says that column x holds 3 values, its pages hold 2/],
+  ['a page that does not have its checksum', fileOf([cell('x', rawPage(0, [[5, v1(2, PLAIN)]], [1, 0, 0, 0, 2, 0, 0, 0], { crc: 1 }))], 2),
+    'PQT-001', /a page of column x does not have its CRC/],
+  ['a dictionary that does not have its checksum', fileOf([cell('x', [...rawPage(2, [[7, dictionary(2)]], [1, 0, 0, 0, 2, 0, 0, 0], { crc: 0 }), ...indexes(1, 4, 1)])], 2),
+    'PQT-001', /a page of column x does not have its CRC/],
   ['a file that does not start with PAR1', Buffer.concat([Buffer.from('XXXX'), fileOf([cell('x', two)], 2).subarray(4)]), 'PQT-001', /does not start with PAR1/],
   ['a page of 9 MB', fileOf([cell('x', rawPage(0, [[5, v1(2, PLAIN)]], Buffer.alloc(9e6)))], 2), 'CRL-008', /a page of 9000000 bytes/],
   // Nothing before the decoder sees this one, so its own error has to become a finding.
@@ -853,6 +926,27 @@ test('a last packed run with more padding than it needs is read', async () => {
   // A run of one value has no padding, and neither has one of indexes with no bits.
   assert.throws(() => guard(fileOf([cell('x', [...pair, ...indexes(1, 6, 1)])], 2)), /more values than its page/);
   assert.throws(() => guard(fileOf([cell('x', [...rawPage(2, [[7, dictionary(1)]], [1, 0, 0, 0]), ...rawPage(3, [[8, v2(2, RLE_DICTIONARY)]], [0, 5])])], 2)), /more values than its page/);
+});
+
+test('a page with its checksum is read, and so is one with none', async () => {
+  // The sum of node:zlib, so that ours is not compared with itself. One is above 2 ** 31 and so negative in the file.
+  const signs = new Set();
+  for (const first of [1, 2, 3, 4, 5, 6, 7, 8]) {
+    const body = [first, 0, 0, 0, 2, 0, 0, 0];
+    const crc = crc32(Uint8Array.from(body)) | 0;
+    signs.add(Math.sign(crc));
+    assert.doesNotThrow(() => guard(fileOf([cell('x', rawPage(0, [[5, v1(2, PLAIN)]], body, { crc }))], 2)));
+    assert.throws(() => guard(fileOf([cell('x', rawPage(0, [[5, v1(2, PLAIN)]], body, { crc: crc ^ 1 }))], 2)), /does not have its CRC/);
+  }
+  assert.equal(signs.size, 2);
+  // A file of pyarrow with a dictionary, LZ4_RAW, nulls and pages of version 2. The sum is over the levels too.
+  const arrow = new Uint8Array(readFileSync(new URL('fixtures/pyarrow-crc.parquet', import.meta.url)));
+  const metadata = parquetMetadata(arrow, { geoparquet: false });
+  assert.deepEqual((await readRows(arrow, metadata)).raw.x, Array.from({ length: 90 }, (_, i) => (i % 7 === 0 ? null : i % 9)));
+  const [start, end] = rangeOf(metadata.row_groups[0].columns[0].meta_data);
+  arrow[end - 1] ^= 1;
+  assert.ok(end > start);
+  assert.throws(() => checkPages(arrow, metadata, LIMITS), /does not have its CRC/);
 });
 
 test('no value of a column goes through a parser of the decoder', async () => {
