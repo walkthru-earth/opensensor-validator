@@ -104,6 +104,17 @@ const keyOf = (base, bucketUrl) => {
   return names.some((name) => name.includes('/')) ? undefined : names.join('/');
 };
 
+// Whether two addresses read the same folder. An escape can be written in more than one way, and %2F is no slash.
+export const isSameFolder = (a, b) => {
+  if (a === b) return true;
+  const [mine, other] = [a.split('/'), b.split('/')];
+  try {
+    return mine.length === other.length && mine.every((name, i) => decodeURIComponent(name) === decodeURIComponent(other[i]));
+  } catch {
+    return false;
+  }
+};
+
 // Where the Thing folder of this store is listed, or a reason why it cannot be.
 export const listingOf = (store, collection, spec) => {
   let access;
@@ -156,10 +167,21 @@ export const listMonth = async (store, place, path) => (await listPart(store, pl
 // The files on the first page of a folder that is no year and no month. cut says that there are more.
 export const listOther = (store, place, path) => listPart(store, place, path, false, 1, true);
 
-// The thing= folders beside this Thing. store is the root, and a Thing that is not below it says nothing about it.
+// The first of these listed Things that is directly in the folder of the root, so the thing= folders beside it are those
+// of the root. Undefined when there is none, and for a root address with a broken escape.
+export const placeIn = (root, places) => {
+  try {
+    return places.find(({ bucketUrl, folder }) => {
+      const key = keyOf(root.base, bucketUrl);
+      return key !== undefined && folder.startsWith(key) && folder.indexOf('/', key.length) === folder.length - 1;
+    });
+  } catch {
+    return undefined;
+  }
+};
+
+// The thing= folders beside this Thing.
 export const listThings = async (store, { bucketUrl, folder }) => {
-  const root = keyOf(store.base, bucketUrl);
-  if (root === undefined || !folder.startsWith(root)) return [];
   const parent = folder.replace(/[^/]+\/$/, '');
   const { folders } = await list(store, bucketUrl, parent, parent, true);
   return folders.filter((name) => name.startsWith('thing=')).map((name) => name.slice(0, -1));
