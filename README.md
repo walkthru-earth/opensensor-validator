@@ -30,7 +30,7 @@ The target is a store, one Thing folder, or its `catalog.json` or `collection.js
 | --- | --- | --- |
 | `--mode json` | The STAC documents, README.md and AGENTS.md | Broken documents, missing links, missing files, wrong names |
 | `--mode header`, the default | Also the footer of each Parquet file, by an HTTP range request | Wrong columns, field ids, types, keys, row counts, times, statistics, and files that do not fit their File Item |
-| `--mode deep` | Also every row | A changed byte, wrong rows, wrong means, and any difference from the File Item the profile builds |
+| `--mode deep` | Also every row | A changed byte, a page that does not fit its CRC, a column whose pages do not hold the number of values that the footer says, wrong rows, wrong means, and any difference from the File Item the profile builds |
 
 [RULES.md](RULES.md) has every rule, its mode and its source. `--help` has every option.
 
@@ -153,8 +153,8 @@ With `--max-months` the tool goes from the newest month back.
   or an object of more than 10,000 entries or a text of more than 10,000 characters, one with more than 1000 columns, or a
   Collection whose extent starts more than 9999 years before `updated`. Like every limit of one file they give
   `OST-CRL-008`.
-- The profile sets no longest `description`. So a valid one of more than 10,000 characters makes the run `incomplete`. Keep
-  a description shorter than that.
+- A `description` and the texts of `opensensor:description_i18n` can be longer than 10,000 characters. Only the limit of
+  2 MB for the whole document holds for them.
 - A very large document is reported with the first fault of each schema and not with every one.
 - A document that is not JSON is reported with a position and never with its text.
 - Text of a store is cleaned of control characters before it is printed.
@@ -201,9 +201,10 @@ There is no npm release. Install it from GitHub by the full commit.
 }
 ```
 
-Commit the lock file and install with `npm ci --ignore-scripts`. The lock file records the full commit. In our test with
-a local git address, npm 11 wrote no `integrity` for this package, so the commit is what fixes its content. The package
-has no install script. It holds the code, the command and the vendored schemas, and no test or fixture.
+Commit the lock file and install with `npm ci --ignore-scripts`. In a real install from GitHub, npm 11 wrote `resolved`
+with the full commit and an `integrity` value for this package. With a local git address it wrote no `integrity`, and then
+the commit alone fixes the content. The package has no install script. It holds the code, the command and the vendored
+schemas, and no test or fixture.
 
 ### The library
 
@@ -222,7 +223,8 @@ try {
 }
 ```
 
-The target can also be a local folder, `validate('path/to/store')`.
+The address in this example holds no store, so put your own there. The target can also be a local folder,
+`validate('path/to/store')`.
 
 | Name | What |
 | --- | --- |

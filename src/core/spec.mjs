@@ -18,19 +18,24 @@ const MAX_ENTRIES = 10_000;
 const MANY_VALUES = { Catalog: 40_000, other: 10_000 };
 const MANY_BYTES = { Catalog: Infinity, other: 256 * 1024 };
 
+// A description is free text. No pattern of a schema or of the spec takes longer on it than its length, so only the limit of
+// the whole document holds for it. The map holds the same text in other languages.
+const FREE = 'description';
+const FREE_MAP = 'opensensor:description_i18n';
+
 // Throws when one part of a document is beyond a limit. Says whether the document as a whole is a large one.
 export const isLarge = (doc, bytes) => {
   // No recursion, since a document can nest deeper than the stack.
-  const left = [doc];
+  const left = [[doc]];
   let values = 0;
   while (left.length > 0) {
-    const value = left.pop();
+    const [value, name] = left.pop();
     values += 1;
-    if (typeof value === 'string' && value.length > MAX_ENTRIES) throw new TooLarge(`it has a text of more than ${MAX_ENTRIES} characters`);
+    if (typeof value === 'string' && name !== FREE && value.length > MAX_ENTRIES) throw new TooLarge(`it has a text of more than ${MAX_ENTRIES} characters`);
     if (value === null || typeof value !== 'object') continue;
-    const inner = Object.values(value);
+    const inner = Object.entries(value);
     if (inner.length > MAX_ENTRIES) throw new TooLarge(`it has ${Array.isArray(value) ? `a list of more than ${MAX_ENTRIES} entries` : `an object of more than ${MAX_ENTRIES} keys`}`);
-    for (const one of inner) left.push(one);
+    for (const [key, one] of inner) left.push([one, name === FREE_MAP ? FREE : key]);
   }
   const kind = doc?.type === 'Catalog' ? 'Catalog' : 'other';
   return values > MANY_VALUES[kind] || bytes > MANY_BYTES[kind];

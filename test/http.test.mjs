@@ -1,8 +1,11 @@
 // A public store over https, with a stand-in for fetch, so no test needs a network.
 import assert from 'node:assert/strict';
+import { getEventListeners } from 'node:events';
 import { test } from 'node:test';
+import { Budget, LIMITS } from '../src/core/http.mjs';
 import { EntryError, exitCodeOf, validate } from '../src/index.mjs';
 import { CORES3, Copy, DAY, EPAPER, FILE, MONTH } from './store.mjs';
+import { Months, monthsBack } from './months.mjs';
 import { BASE, HOST, limits, newRules, server } from './web.mjs';
 
 test('the web store gives the findings of the local folder', async (t) => {
@@ -123,4 +126,101 @@ test('a target that cannot be read is an error of the call', async (t) => {
   for (const target of ['http://data.source.coop/x/', 'https://10.0.0.1/x/', 'https://user:pw' + '@example.org/', `${BASE}catalog.json?x=1`, `${BASE}nothing/`, 's3://bucket/x', '/no/such/folder']) {
     await assert.rejects(validate(target, { fetcher, limits }), EntryError, target);
   }
+});
+
+test('an abort ends the wait before the next try', async (t) => {
+  const special = () => new Response('', { status: 503 });
+  const { fetcher, seen } = server(new Copy(t), { special });
+  const control = new AbortController();
+  setTimeout(() => control.abort(new Error('enough')), 50);
+  const start = performance.now();
+  await assert.rejects(validate(BASE, { fetcher, signal: control.signal, limits: { waitMs: 5000 } }), /enough/);
+  assert.ok(performance.now() - start < 2000);
+  assert.equal(seen.length, 1);
+});
+
+test('a wait that ends by itself leaves nothing on the signal', async (t) => {
+  let left = 3;
+  const special = () => (left-- > 0 ? new Response('', { status: 503 }) : undefined);
+  const { signal } = new AbortController();
+  const report = await validate(BASE, { fetcher: server(new Copy(t), { special }).fetcher, signal, limits: { waitMs: 1, tries: 4 } });
+  assert.equal(report.result, 'pass');
+  assert.equal(getEventListeners(signal, 'abort').length, 0);
+});
+
+test('a wait that was ended leaves no timer, which would keep the process alive', async () => {
+  const timers = () => process.getActiveResourcesInfo().filter((name) => name === 'Timeout').length;
+  const control = new AbortController();
+  const before = timers();
+  const wait = new Budget(LIMITS, control.signal).wait(5000);
+  assert.equal(timers(), before + 1);
+  control.abort();
+  await wait;
+  assert.equal(timers(), before);
+  await assert.rejects(new Budget(LIMITS, control.signal).wait(5000), { name: 'AbortError' });
+});
+
+test('the time limit of the run ends the wait before the next try', async (t) => {
+  const special = (url) => (url.pathname.endsWith('data_0315.json') ? new Response('', { status: 503 }) : undefined);
+  const { fetcher, seen } = server(new Copy(t), { special });
+  const start = performance.now();
+  const report = await validate(BASE, { fetcher, limits: { waitMs: 8000, totalMs: 1000 } });
+  assert.ok(performance.now() - start < 4000);
+  assert.deepEqual(newRules(report), ['CRL-002']);
+  assert.equal(report.result, 'incomplete');
+  assert.equal(seen.filter(({ href }) => href.endsWith('data_0315.json')).length, 1);
+});
+
+// Serves the copy below a folder whose name is one byte that is not UTF-8.
+const ODD = '%FF/';
+const below = (fetcher) => (href, init) => fetcher(href.replace(ODD, ''), init);
+
+test('an odd escape in a parent folder does not stop the check', async (t) => {
+  const { fetcher } = server(new Copy(t));
+  const base = BASE.replace(`${HOST}/`, `${HOST}/${ODD}`);
+  for (const [target, things] of [[`${EPAPER}/`, 1], [`${EPAPER}/collection.json`, 1], ['', 2]]) {
+    const report = await validate(base + target, { fetcher: below(fetcher), limits });
+    assert.equal(report.result, 'pass', target);
+    assert.equal(report.counts.things, things, target);
+    assert.deepEqual(newRules(report), ['CRL-004', 'LNK-005'], target);
+  }
+});
+
+test('a root below an odd escape can link a Thing that has a listing', async (t) => {
+  const store = new Copy(t);
+  const root = JSON.stringify({
+    ...JSON.parse(store.read('catalog.json')),
+    links: [{ rel: 'child', href: `${BASE}${CORES3}/collection.json`, type: 'application/json', title: 'Site1' }],
+  });
+  const special = (url) => (url.host === 'network.example.org' ? new Response(url.pathname === '/catalog.json' ? root : '', { status: url.pathname === '/catalog.json' ? 200 : 404 }) : undefined);
+  const report = await validate(`https://network.example.org/${ODD}store/`, {
+    fetcher: (href, init) => server(store, { special }).fetcher(href.replace(`${ODD}store/`, ''), init), limits,
+  });
+  assert.equal(report.counts.data_files, 1);
+});
+
+test('the newest months are checked with a long description and below an odd escape', async () => {
+  const store = new Months(monthsBack('2026-12', 5));
+  const collection = JSON.parse(store.read(`${EPAPER}/collection.json`));
+  collection.description = 'A sensor on a roof. '.repeat(600);
+  store.set('collection.json', collection);
+  const { fetcher } = server(store);
+  const target = `${BASE}${EPAPER}/`;
+  const options = { mode: 'json', maxMonths: 2, limits };
+  const listed = await validate(target, { ...options, fetcher });
+  assert.deepEqual([listed.result, listed.partial, listed.counts.items, newRules(listed)], ['pass', true, 2, ['CRL-012']]);
+  const odd = await validate(target.replace(`${HOST}/`, `${HOST}/${ODD}`), { ...options, fetcher: below(fetcher) });
+  assert.deepEqual([odd.result, odd.partial, odd.counts.items, newRules(odd)], ['pass', true, 2, ['CRL-004', 'CRL-012']]);
+});
+
+test('an abort and the time limit end a wait in a check of the newest months', async () => {
+  const store = new Months(monthsBack('2026-12', 5));
+  const special = (url) => (url.searchParams.get('prefix')?.includes('month=12') || url.pathname.endsWith('data_0000.json') ? new Response('', { status: 503 }) : undefined);
+  const options = { mode: 'json', maxMonths: 2, fetcher: server(store, { special }).fetcher };
+  const start = performance.now();
+  await assert.rejects(validate(`${BASE}${EPAPER}/`, { ...options, limits: { waitMs: 8000 }, signal: AbortSignal.timeout(300) }), { name: 'TimeoutError' });
+  const report = await validate(`${BASE}${EPAPER}/`, { ...options, limits: { waitMs: 8000, totalMs: 500 } });
+  assert.equal(report.result, 'incomplete');
+  assert.ok(newRules(report).includes('CRL-002'));
+  assert.ok(performance.now() - start < 5000);
 });
