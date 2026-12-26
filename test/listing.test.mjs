@@ -500,3 +500,39 @@ test('the time can end in the new read of the Collection, and then nothing is sa
     assert.ok(!newRules(report).includes('COL-008'));
   }
 });
+
+test('each rule on the extent is left open when the last read of the Collection fails', async (t) => {
+  const store = new Copy(t);
+  const path = `${DAY.split('/')[0]}/collection.json`;
+  const late = JSON.parse(store.read(`${FILE}.json`)).properties;
+  const faults = {
+    'COL-003': (d) => { d.updated = JSON.parse(store.read(`${DAY}/data_0300_02.json`)).properties.end_datetime; },
+    'COL-004': (d) => { d.extent.temporal.interval[0][0] = late.start_datetime; },
+    'COL-005': (d) => { d.extent.spatial.bbox[0] = [10, 10, 11, 11]; },
+  };
+  for (const [rule, edit] of Object.entries(faults)) {
+    const doc = JSON.parse(store.read(path));
+    edit(doc);
+    for (const maxMonths of [undefined, 1]) {
+      const read = async (last) => {
+        const { fetcher } = hiding(store, /data_0315/);
+        let isLate = false;
+        const report = await validate(BASE, { mode: 'json', maxMonths, limits, fetcher: (href, options) => {
+          if (href.endsWith('data_0315.json')) isLate = true;
+          if (!href.endsWith(path)) return fetcher(href, options);
+          return isLate ? last() : new Response(JSON.stringify(doc));
+        } });
+        return [newRules(report), report.result, report.findings.find((f) => f.rule === 'OST-CRL-008')?.message];
+      };
+      const name = `${rule} ${maxMonths}`;
+      const [rules, result, message] = await read(() => new Response('', { status: 503 }));
+      assert.deepEqual([rules, result], [['CRL-001', 'CRL-008'], 'incomplete'], name);
+      assert.match(message, /its extent was not judged/, name);
+      assert.deepEqual((await read(() => new Response(JSON.stringify(doc)))).slice(0, 2), [[rule], 'fail'], name);
+      // Over a limit the Collection has a finding of the same rule, and that one names the limit.
+      const large = await read(() => new Response(JSON.stringify({ ...doc, title: 'x'.repeat(10_001) })));
+      assert.deepEqual(large.slice(0, 2), [['CRL-008'], 'incomplete'], name);
+      assert.match(large[2], /a text of more than 10000 characters/, name);
+    }
+  }
+});
