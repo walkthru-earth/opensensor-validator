@@ -67,7 +67,7 @@
       }
     },
     "findings_left_out": {
-      "description": "How many findings of a rule are not in findings, by the kind of document they are about, since the report holds at most 1000 of one rule and kind. host is a Catalog, its guides or items.parquet, thumbnail is the picture that a Collection names, and board is everything else, also the two guides of the root Catalog. summary and result count them all.",
+      "description": "How many findings of a rule are not in findings, by the kind of document they are about, since the report holds at most 1000 of one rule and kind, and above that only the first of each Thing, for at most 1000 more. host is a Catalog, its guides or items.parquet, thumbnail is the picture that a Collection names, and board is everything else, also the two guides of the root Catalog. summary and result count them all.",
       "type": "object",
       "propertyNames": { "$ref": "#/definitions/rule" },
       "additionalProperties": {
@@ -78,7 +78,7 @@
       }
     },
     "findings": {
-      "description": "Errors first, then by rule and path. A rule gives at most one finding for one path, and at most 1000 for one kind of document.",
+      "description": "Errors first, then by rule and path. A rule gives at most one finding for one path, and at most 1000 for one kind of document. Above that only the first finding of each Thing is here, for at most 1000 more.",
       "type": "array",
       "items": {
         "type": "object",

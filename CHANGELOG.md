@@ -2,6 +2,14 @@
 
 What a caller sees. The pinned commit of stac-opensensor is in `spec.json`.
 
+## Unreleased
+
+- **A Thing with very many findings no longer hides the others.** The report still holds the first 1000 findings of one rule
+  for each kind of document. Above that it now also holds the first finding of each Thing, at most 1000 more for each rule and
+  kind. So one rule can have up to 2000 findings of one kind.
+- `findings_left_out` is the number of findings that are not in the list. It is no longer the total less 1000. The shape of
+  the report, the counts in `summary` and the result are as before.
+
 ## v0.3.0
 
 The commit of stac-opensensor, the exports and the needed Node version are those of v0.2.0.

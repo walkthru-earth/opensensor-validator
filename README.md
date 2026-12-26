@@ -103,7 +103,9 @@ day after the time of the run. It is a warning, since PROFILE.md has no MUST on 
   that was checked gives `OST-CRL-008` and not `OST-COL-008`.
 
 The report holds at most 1000 findings of one rule for each kind of document, so a host with many broken Catalogs never
-hides a fault of a board. The kinds are `host` for a Catalog, its two guides and `items.parquet`, `thumbnail` for the
+hides a fault of a board. Above that limit the first finding of each Thing is still held, so a Thing with very many
+findings does not hide the others. There are at most 1000 of these for each rule and kind, so a report has a limit for any
+number of Things. The kinds are `host` for a Catalog, its two guides and `items.parquet`, `thumbnail` for the
 picture that a Collection names, and `board` for everything else, also the two guides of the root Catalog. `findings_left_out` says how many more there are, by
 rule and kind, such as `{ "OST-DOC-001": { "host": 12 } }`. In v0.1.0 it was one number for each rule, and the limit was
 for the rule alone. The counts in `summary` and the result take in all of them, so use those and not the length of

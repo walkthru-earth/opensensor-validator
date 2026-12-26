@@ -213,6 +213,72 @@ test('findings that are left out still decide the result', () => {
   }
 });
 
+// Things of a store, on its own host or on another one.
+const thingAt = (i, base = '') => `${base}thing=c89980f8-6bf1-4f99-b7ac-${String(i).padStart(12, '0')}/`;
+const heldIn = (report, rule, thing) => report.findings.filter((f) => f.rule === `OST-${rule}` && f.path.startsWith(thing)).length;
+
+test('a Thing with very many findings hides no other Thing', () => {
+  for (const base of ['', 'https://example.org/x/']) {
+    const report = new Report();
+    const [first, second, third] = [1, 2, 3].map((i) => thingAt(i, base));
+    // Warnings and infos come first, so the order of the list is not that of the calls.
+    for (const rule of ['NAM-003', 'NAM-004', 'ITM-003']) for (let i = 0; i < 1500; i += 1) report.add(rule, `${first}x${i}`, 'x');
+    for (let i = 0; i < 5; i += 1) for (const rule of ['NAM-004', 'ITM-003']) report.add(rule, `${second}x${i}`, 'x');
+    report.add('ITM-003', `${third}x`, 'x');
+    // Each kind of document has its own first one.
+    for (let i = 0; i < 1001; i += 1) report.add('DOC-001', `${first}year=${1000 + i}/catalog.json`, 'x');
+    for (const path of ['year=2025/catalog.json', 'year=2026/catalog.json', 'x.json']) report.add('DOC-001', second + path, 'x');
+    const done = report.finish({});
+    const { findings, findings_left_out: left, summary, result } = done;
+    assert.deepEqual(['ITM-003', 'NAM-004', 'NAM-003'].map((rule) => [first, second, third].map((thing) => heldIn(done, rule, thing))), [[1000, 1, 1], [1000, 1, 0], [1000, 0, 0]]);
+    assert.deepEqual(findings.filter((f) => f.rule === 'OST-DOC-001' && f.path.startsWith(second)).map((f) => f.path), [`${second}x.json`, `${second}year=2025/catalog.json`]);
+    assert.deepEqual(left, { 'OST-DOC-001': { host: 2 }, 'OST-ITM-003': { board: 504 }, 'OST-NAM-004': { board: 504 }, 'OST-NAM-003': { board: 500 } });
+    assert.deepEqual(summary, { error: 2510, warning: 1505, info: 1500, by_rule: { 'OST-DOC-001': 1004, 'OST-ITM-003': 1506, 'OST-NAM-004': 1505, 'OST-NAM-003': 1500 } });
+    assert.equal(result, 'fail');
+    const order = findings.map((f) => `${['error', 'warning', 'info'].indexOf(f.severity)} ${f.rule} ${f.path}`);
+    assert.deepEqual(order, order.toSorted());
+  }
+});
+
+test('the first findings of Things have a limit too', () => {
+  const report = new Report();
+  for (let i = 0; i < 1200; i += 1) report.add('ITM-003', `${thingAt(0)}x${i}`, 'x');
+  for (let thing = 1; thing <= 5000; thing += 1) for (const name of ['a', 'b']) report.add('ITM-003', thingAt(thing) + name, 'x');
+  const done = report.finish({});
+  assert.deepEqual([done.findings.length, done.findings_left_out, done.summary.error], [2000, { 'OST-ITM-003': { board: 9200 } }, 11_200]);
+  assert.deepEqual([1, 1000, 1001].map((thing) => heldIn(done, 'ITM-003', thingAt(thing))), [1, 1, 0]);
+});
+
+test('paths of no Thing count as one Thing', () => {
+  const report = new Report();
+  for (let i = 0; i < 1200; i += 1) report.add('NAM-003', `${thingAt(0)}x${i}`, 'x');
+  // The second one is a folder of the root with a wrong name.
+  for (const path of ['', 'thing=x/', 'thing=y/']) report.add('NAM-003', path, 'x');
+  const { findings, findings_left_out: left } = report.finish({});
+  assert.deepEqual([findings.length, findings[0].path, left], [1001, '', { 'OST-NAM-003': { board: 202 } }]);
+});
+
+test('a second Thing keeps its finding in a folder and on the web', async (t) => {
+  const store = new Copy(t);
+  // CORES3 is linked first or last, so each of the two is the one with very many findings once.
+  for (const [many, few] of [[EPAPER, CORES3], [CORES3, EPAPER]]) {
+    store.json('catalog.json', (d) => {
+      const links = [many, few].map((thing) => d.links.find((l) => l.href === `./${thing}/collection.json`));
+      d.links = [...d.links.filter((l) => l.rel !== 'child'), ...links];
+    });
+    for (let i = 0; i < 1100; i += 1) store.write(`${many}/x${i}`, '');
+    for (let i = 0; i < 2; i += 1) store.write(`${few}/x${i}`, '');
+    for (const [where, report] of [['folder', await validate(store.root, { mode: 'json' })], ['web', await web(store, { mode: 'json' }, { pageSize: 1000 })]]) {
+      assert.deepEqual([heldIn(report, 'NAM-003', `${many}/`), heldIn(report, 'NAM-003', `${few}/`), report.findings_left_out, report.summary.by_rule['OST-NAM-003']], [1000, 1, { 'OST-NAM-003': { board: 101 } }, 1102], where);
+      assert.match(textOf(report, { all: true }), /and 101 more, which the report leaves out/);
+    }
+    // One Thing alone has only its own limit.
+    const alone = await validate(store.at(many), { mode: 'json' });
+    assert.deepEqual([heldIn(alone, 'NAM-003', ''), alone.findings_left_out], [1000, { 'OST-NAM-003': { board: 100 } }]);
+    for (const thing of [many, few]) for (const path of store.files().filter((p) => /\/x\d+$/.test(p) && p.startsWith(thing))) store.remove(path);
+  }
+});
+
 // Nothing to check
 
 test('a store with nothing in it is not a pass', async (t) => {

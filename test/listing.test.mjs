@@ -774,7 +774,7 @@ test('a root with thousands of links to other folders is counted once when its f
   const { fetcher } = host({ x: store }, (name) => (name.startsWith('far/') ? new Response('', { status: 404 }) : undefined));
   const report = await validate(`${HOST}/walkthru-earth/x/`, { fetcher, limits });
   // Each of these Things has the hint too, so listing is false and the numbers say what was left out.
-  assert.deepEqual([report.counts.things, report.listing, report.summary.by_rule['OST-CRL-004'], report.findings_left_out['OST-CRL-004']], [3000, false, 3001, { board: 2001 }]);
+  assert.deepEqual([report.counts.things, report.listing, report.summary.by_rule['OST-CRL-004'], report.findings_left_out['OST-CRL-004']], [3000, false, 3001, { board: 1001 }]);
 });
 
 test('a root can link a Thing of its own folder by an absolute address', async (t) => {

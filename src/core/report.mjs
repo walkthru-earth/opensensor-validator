@@ -4,9 +4,13 @@ import { INCOMPLETE, PARTIAL, PREFIX, RULES, SEVERITIES } from './rules.mjs';
 const MAX_TEXT = 600;
 // The findings of one rule and one kind of document that a report holds. The others are counted.
 const MAX_FINDINGS = 1000;
+// Above that limit the first finding of a Thing is still held, at most so many for each rule and kind. A store can have
+// any number of Things, so without this the report has no limit.
+const MAX_FIRSTS = 1000;
 // What the catalog host writes, by its path in the folder of a Thing or of the store. PROFILE.md has the table.
 const HOST = /^(catalog\.json|items\.parquet|year=\d{4}\/(month=\d{2}\/)?(catalog\.json|README\.md|AGENTS\.md))$/;
-// The folder of a Thing, on this host or on another one.
+// The folder of a Thing, on this host or on another one. A path in a run on one Thing alone does not have it, and neither
+// does a root document. All paths without it count as one Thing.
 const THING = /^(?:https:\/\/.*?\/)?thing=[0-9a-f-]{36}\//;
 // C0 and C1 controls, line separators and the marks that change the text direction.
 const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]+/g;
@@ -66,7 +70,7 @@ export class Report {
   // The labels of the thumbnails, which only their Collections name.
   pictures = new Set();
 
-  // How many findings each kind of document has, by rule.
+  // For each rule and kind of document how many findings are held, how many are left out, and the Things that have one.
   #kinds = new Map();
 
   // The kind of a document, so that very many findings about one kind never hide one about another. host is what the
@@ -83,7 +87,8 @@ export class Report {
   counts = { things: 0, catalogs: 0, items: 0, data_files: 0, rows: 0 };
 
   // One finding per rule and path. The first one stays, so deep mode does not repeat what header mode said.
-  // Above MAX_FINDINGS of one rule and kind only the count grows. finish takes every number and the result from the counts.
+  // Above MAX_FINDINGS of one rule and kind only the first of a Thing is held, up to MAX_FIRSTS of them, and the others
+  // are counted. finish takes every number and the result from the counts.
   // endOf gives the end of the text and is asked by finish too.
   // isUnlisted is given for a file that a listing does not have. finish asks it whether that listing was read to the end.
   add(name, path, message, { expected, actual, isUnlisted, endOf } = {}) {
@@ -96,8 +101,16 @@ export class Report {
     if (!this.#kinds.has(rule.id)) this.#kinds.set(rule.id, {});
     const kinds = this.#kinds.get(rule.id);
     const kind = this.#kindOf(path);
-    kinds[kind] = (kinds[kind] ?? 0) + 1;
-    if (kinds[kind] > MAX_FINDINGS) return;
+    kinds[kind] ??= { held: 0, left: 0, things: new Set() };
+    const count = kinds[kind];
+    const thing = THING.exec(path)?.[0] ?? '';
+    const isFirst = !count.things.has(thing);
+    count.things.add(thing);
+    if (count.held >= MAX_FINDINGS + (isFirst ? MAX_FIRSTS : 0)) {
+      count.left += 1;
+      return;
+    }
+    count.held += 1;
     const finding = {
       rule: rule.id,
       severity: this.#severities.get(rule.id) ?? rule.severity,
@@ -114,9 +127,9 @@ export class Report {
   // Whether a document has a finding of this rule, also one that is left out.
   has(name, path) { return this.#seen.get(`${PREFIX}-${name}`)?.has(path) ?? false; }
 
-  // The findings above the limit, by rule and kind.
+  // How many findings are left out, by rule and kind.
   #leftOut(rules) {
-    const more = rules.map(({ id }) => [id, Object.entries(this.#kinds.get(id)).filter(([, total]) => total > MAX_FINDINGS).map(([kind, total]) => [kind, total - MAX_FINDINGS])]);
+    const more = rules.map(({ id }) => [id, Object.entries(this.#kinds.get(id)).filter(([, { left }]) => left > 0).map(([kind, { left }]) => [kind, left])]);
     return Object.fromEntries(more.filter(([, kinds]) => kinds.length > 0).map(([id, kinds]) => [id, Object.fromEntries(kinds)]));
   }
 
