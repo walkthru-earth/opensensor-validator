@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { LIMITS } from '../src/core/http.mjs';
-import { listMonth, listThing, listingOf, placeIn } from '../src/core/listing.mjs';
+import { isSameFolder, listMonth, listThing, listingOf, placeIn } from '../src/core/listing.mjs';
 import { validate } from '../src/index.mjs';
 import { Months, monthsBack, run } from './months.mjs';
 import { CORES3, EPAPER, Copy, DAY, FILE, MONTH, spec } from './store.mjs';
@@ -775,4 +775,36 @@ test('a root with thousands of links to other folders is counted once when its f
   const report = await validate(`${HOST}/walkthru-earth/x/`, { fetcher, limits });
   // Each of these Things has the hint too, so listing is false and the numbers say what was left out.
   assert.deepEqual([report.counts.things, report.listing, report.summary.by_rule['OST-CRL-004'], report.findings_left_out['OST-CRL-004']], [3000, false, 3001, { board: 2001 }]);
+});
+
+test('a root can link a Thing of its own folder by an absolute address', async (t) => {
+  const store = new Copy(t);
+  const { fetcher } = host({ 'x=y': store, z: new Copy(t) });
+  const own = (path, thing) => ({ ...FAR(path), href: `${HOST}/walkthru-earth/${path}/${thing}/collection.json` });
+  const set = (...links) => store.json('catalog.json', (d) => { d.links = [...d.links.filter((l) => l.rel !== 'child'), ...links]; });
+  const read = async (options) => {
+    const report = await validate(`${HOST}/walkthru-earth/x%3Dy/`, { fetcher, limits, ...options });
+    const at = (rule) => report.findings.filter((f) => f.rule === rule).map((f) => f.path);
+    return [report.counts.things, at('OST-LNK-004'), at('OST-CRL-004').includes('')];
+  };
+  for (const path of ['x%3Dy', 'x%3dy', 'x=y']) {
+    set(own(path, EPAPER), own(path, CORES3));
+    assert.deepEqual(await read(), [2, [], false], path);
+    // Nothing is listed, and each Thing says so itself.
+    assert.deepEqual(await read({ list: false }), [2, [], false], path);
+    set(FAR('z'), own(path, EPAPER));
+    assert.deepEqual(await read(), [3, [`${CORES3}/`], false], path);
+    set(own(path, EPAPER), { ...own(path, EPAPER), href: `./${EPAPER}/collection.json` }, own(path, EPAPER));
+    assert.deepEqual(await read(), [2, [`${CORES3}/`], false], path);
+  }
+  // The same Thing in another folder is no link to the one of the root.
+  set(FAR('z'), own('x=y', CORES3));
+  assert.deepEqual(await read(), [3, [`${EPAPER}/`], false]);
+});
+
+test('two addresses of one folder', () => {
+  const same = (a, b) => isSameFolder(`https://data.example.org/${a}`, `https://data.example.org/${b}`);
+  for (const [a, b] of [['x/', 'x/'], ['x%3Dy/', 'x=y/'], ['x%23y/', 'x%23y/'], ['caf%C3%A9/', 'caf%c3%a9/'], ['x%/', 'x%/']]) assert.equal(same(a, b), true, `${a} ${b}`);
+  for (const [a, b] of [['x/', 'y/'], ['x/', 'x/y/'], ['x/y/', 'x/'], ['x/', 'x//'], ['x%2Fy/', 'x/y/'], ['x%2523y/', 'x%23y/'], ['x%/', 'x/']]) assert.equal(same(a, b), false, `${a} ${b}`);
+  assert.equal(isSameFolder('https://a.example.org/x/', 'https://b.example.org/x/'), false);
 });

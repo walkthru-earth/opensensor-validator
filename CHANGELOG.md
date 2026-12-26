@@ -24,6 +24,8 @@ What a caller sees. The pinned commit of stac-opensensor is in `spec.json`.
   all was looked at. When that one was in another folder, a Thing that the root does not link stayed unseen, and one below
   the root could give a false `OST-NAM-003`. A root that links a Thing in another folder and has no listed Thing in its own
   now gives `OST-CRL-004` with an empty path. `listing` still speaks of the Things that were checked and not of the root.
+- A root that links a Thing of its own folder by an absolute address no longer gives a false `OST-LNK-004`, and that Thing is
+  checked once and not twice.
 
 ## v0.2.0
 

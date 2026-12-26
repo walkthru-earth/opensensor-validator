@@ -15,7 +15,7 @@ const table = [
   ['CRL-001', 'error', 'json', 'A document or a file could not be read, so the run is not complete', TOOL],
   ['CRL-002', 'warning', 'json', 'A limit stopped the run before the end, so the run is not complete', TOOL],
   ['CRL-003', 'info', 'json', 'Only the newest files were checked, as --max-files asked', TOOL],
-  ['CRL-004', 'info', 'json', 'The store gave no listing, so files that no Catalog links stay unseen', `${P}, Find a file from the time`],
+  ['CRL-004', 'info', 'json', 'The store gave no listing of a Thing or of the root, so files or Things that no Catalog links stay unseen', `${P}, Find a file from the time`],
   ['CRL-005', 'warning', 'header', 'The host ignores HTTP range requests, so each footer costs a whole file', TOOL],
   ['CRL-006', 'error', 'json', 'A child link of the root is http, and the tool reads only https', TOOL],
   ['CRL-007', 'info', 'json', 'The root links a dataset that is not an OpenSensor Thing, which is not checked', `${P}, Catalog host documents`],

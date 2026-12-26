@@ -104,6 +104,17 @@ const keyOf = (base, bucketUrl) => {
   return names.some((name) => name.includes('/')) ? undefined : names.join('/');
 };
 
+// Whether two addresses read the same folder. An escape can be written in more than one way, and %2F is no slash.
+export const isSameFolder = (a, b) => {
+  if (a === b) return true;
+  const [mine, other] = [a.split('/'), b.split('/')];
+  try {
+    return mine.length === other.length && mine.every((name, i) => decodeURIComponent(name) === decodeURIComponent(other[i]));
+  } catch {
+    return false;
+  }
+};
+
 // Where the Thing folder of this store is listed, or a reason why it cannot be.
 export const listingOf = (store, collection, spec) => {
   let access;
