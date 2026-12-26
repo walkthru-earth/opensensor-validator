@@ -104,6 +104,8 @@ day after the time of the run. It is a warning, since PROFILE.md has no MUST on 
 - On the web at most 20 Catalogs of such folders are checked for each Thing, with either option. A folder whose Catalogs
   would go over that keeps `OST-NAM-004`. So the finding on a folder is no proof that it holds a data file. A local folder has
   neither of the two limits.
+- The Catalog of such a folder can still link the removed File Items. When the store answers 403 for a missing object, or when
+  that read fails, the folder keeps `OST-NAM-004` and `partial` stays true, next to `OST-CRL-001` for the File Item.
 - Without a listing only a link can name them, and the text of the finding says so. The tool then asks whether the linked
   documents are there and checks nothing in them. A dead one is `OST-LNK-001`. It asks after all present files, the oldest
   link first, for at most 20 of each Thing together with the late reads below. A dead link beyond these has only
@@ -113,7 +115,9 @@ day after the time of the run. It is a warning, since PROFILE.md has no MUST on 
   that was checked gives `OST-CRL-008` and not `OST-COL-008`.
 
 The report holds at most 1000 findings of one rule for each kind of document, so a host with many broken Catalogs never
-hides a fault of a board. The kinds are `host` for a Catalog, its two guides and `items.parquet`, `thumbnail` for the
+hides a fault of a board. Above that limit the first finding of each Thing is still held, so a Thing with very many
+findings does not hide the others. There are at most 1000 of these for each rule and kind, so a report has a limit for any
+number of Things. The kinds are `host` for a Catalog, its two guides and `items.parquet`, `thumbnail` for the
 picture that a Collection names, and `board` for everything else, also the two guides of the root Catalog. `findings_left_out` says how many more there are, by
 rule and kind, such as `{ "OST-DOC-001": { "host": 12 } }`. In v0.1.0 it was one number for each rule, and the limit was
 for the rule alone. The counts in `summary` and the result take in all of them, so use those and not the length of

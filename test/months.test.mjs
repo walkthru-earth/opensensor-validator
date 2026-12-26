@@ -529,12 +529,12 @@ test('findings about Catalogs of the host never hide one of the board', async ()
 });
 
 test('the kind of a document comes from its place and from the picture of the Collection', () => {
-  const things = Array.from({ length: 1001 }, (_, i) => `thing=c89980f8-6bf1-4f99-b7ac-${String(i).padStart(12, '0')}/`);
+  const things = Array.from({ length: 2001 }, (_, i) => `thing=c89980f8-6bf1-4f99-b7ac-${String(i).padStart(12, '0')}/`);
   for (const [kind, path] of [
     ['host', 'year=2026/README.md'], ['host', 'year=2026/month=12/catalog.json'], ['host', 'items.parquet'], ['thumbnail', 'map.png'],
     ['board', 'README.md'], ['board', 'collection.json'], ['board', 'year=2026/month=12/day=23/catalog.json'], ['board', 'x/catalog.json'], ['board', ''],
   ]) {
-    for (const base of ['', `${BASE}`]) {
+    for (const base of ['', `${BASE}`, 'boards/', 'a/b/']) {
       const report = new Report();
       for (const thing of things) {
         report.pictures.add(`${base}${thing}map.png`);
