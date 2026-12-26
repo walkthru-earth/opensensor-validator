@@ -27,6 +27,7 @@
     "src/",
     "vendor/",
     "spec.json",
+    "CHANGELOG.md",
     "LICENSE",
     "RULES.md",
     "THIRD_PARTY_NOTICES.md"

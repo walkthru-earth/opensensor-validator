@@ -208,10 +208,10 @@ There is no npm release. Install it from GitHub by the full commit. [CHANGELOG.m
 caller. This prints the commit of a release, and nothing when there is no such tag.
 
 ```bash
-git ls-remote https://github.com/walkthru-earth/opensensor-validator refs/tags/v0.2.0
+git ls-remote https://github.com/walkthru-earth/opensensor-validator refs/tags/v0.2.0 'refs/tags/v0.2.0^{}'
 ```
 
-Put that commit in the place of `<40 hex>`. A tag can move and a commit cannot, so do not install by the tag.
+With two lines the commit is the one that ends in `^{}`. Put it in the place of `<40 hex>`. A tag can move and a commit cannot, so do not install by the tag.
 
 ```json
 "dependencies": {
