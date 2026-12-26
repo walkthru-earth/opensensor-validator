@@ -231,6 +231,8 @@ const catalogs = (dead = DEAD, broken = []) => {
   for (const folder of broken) store.remove(`${folder}/catalog.json`);
   return store;
 };
+// The two findings of a dead Catalog whose folder is not listed either. The second says that nothing below it was checked.
+const both = (paths) => ['CRL-001', 'CRL-008'].flatMap((rule) => paths.map((path) => `${rule} ${path}`));
 const failed = (report, rule = 'OST-CRL-001') => report.findings.filter((f) => f.rule === rule).map((f) => f.path);
 // No folder of these is later than the run, unless a test gives another time.
 const thing = (fetcher, options) => check(fetcher, { target: THING, mode: 'json', now: '2099-01-01T00:00:00Z', ...options });
@@ -243,7 +245,9 @@ test('a linked Catalog that a full listing does not have and that could not be r
       for (const status of [403, 503]) {
         const report = await thing(missingAs(store, status), { maxMonths });
         const name = `${paths} ${maxMonths} ${status}`;
-        assert.deepEqual([failed(report), marked(report)], [paths, paths.map((path) => `CRL-001 ${path}`)], name);
+        const second = maxMonths ? dead.map((folder) => `CRL-008 ${folder}/catalog.json`) : [];
+        assert.deepEqual([failed(report), marked(report)], [paths, [...paths.map((path) => `CRL-001 ${path}`), ...second]], name);
+        assert.deepEqual(failed(report, 'OST-CRL-008').map((path) => `CRL-008 ${path}`), second, name);
         // A year after the extent is a fault of its own, OST-COL-001.
         assert.deepEqual([report.listing, report.result, report.complete], [true, dead.includes('year=2027') ? 'fail' : 'incomplete', false], name);
       }
@@ -275,6 +279,56 @@ test('a Catalog that no document links has no such field', async () => {
   for (const maxMonths of [undefined, 2]) {
     const report = await thing(missingAs(store, 403), { maxMonths });
     assert.deepEqual([failed(report), marked(report)], [['year=2026/catalog.json', 'year=2026/month=12/catalog.json'], []], String(maxMonths));
+  }
+});
+
+test('a month Catalog that its year does not link has no such field', async () => {
+  // The Catalog of the year is listed and read. The month has File Items, so its Catalog is asked for.
+  const store = catalogs([], ['year=2026/month=12']);
+  store.json('year=2026/catalog.json', (d) => { d.links = d.links.filter((l) => !l.href.includes('month=12')); });
+  for (const maxMonths of [undefined, 2]) {
+    const report = await thing(missingAs(store, 403), { maxMonths });
+    assert.deepEqual([failed(report), marked(report), report.listing], [['year=2026/month=12/catalog.json'], [], true], String(maxMonths));
+  }
+});
+
+test('a File Item that a newer month Catalog links has no such field, nor has its data file', async () => {
+  const month = 'year=2026/month=12';
+  const stem = `${month}/day=23/data_0015`;
+  // What of the two files the listing has.
+  for (const ends of [[], ['parquet']]) {
+    for (const isNewer of [true, false]) {
+      const store = new Months([month], 2);
+      const late = store.read(`${EPAPER}/${month}/catalog.json`);
+      if (isNewer) store.remove(`${month}/catalog.json`);
+      for (const end of ['json', 'parquet']) if (!ends.includes(end)) store.remove(`${stem}.${end}`);
+      const fetcher = missingAs(store, 403);
+      for (const mode of ['json', 'header', 'deep']) {
+        for (const options of [{}, { maxMonths: 1 }, { maxFiles: 1 }]) {
+          const report = await thing((href, given) => {
+            if (href.endsWith(`${month}/catalog.json`)) return new Response(late);
+            return href.includes(stem) ? new Response('', { status: 503 }) : fetcher(href, given);
+          }, { mode, ...options });
+          const name = `${ends} ${isNewer} ${mode} ${JSON.stringify(options)}`;
+          assert.ok(failed(report).includes(`${stem}.json`) && report.listing, name);
+          const wanted = ['json', 'parquet'].filter((end) => !ends.includes(end)).map((end) => `CRL-001 ${stem}.${end}`);
+          assert.deepEqual(marked(report), isNewer ? [] : wanted, name);
+        }
+      }
+    }
+  }
+});
+
+test('the first unread File Item of a newer month Catalog has no such field', async (t) => {
+  const store = damaged(t, 30);
+  const late = store.read(`${MONTH}/catalog.json`);
+  store.remove(`${MONTH}/catalog.json`);
+  for (const maxMonths of MONTHS) {
+    const fetcher = missingAs(store, 403);
+    const report = await check((href, options) => (href.endsWith(`${MONTH}/catalog.json`) ? new Response(late) : fetcher(href, options)), { maxMonths });
+    assert.ok(failed(report, 'OST-CRL-008').some((path) => path.includes('/day=22/')));
+    // The lost File Item of a listed data file is linked by it too, so nothing here is known to be stale.
+    assert.deepEqual(marked(report), [], String(maxMonths));
   }
 });
 
@@ -338,10 +392,10 @@ test('a linked Catalog of a later folder has the field like any other', async ()
   for (const maxFiles of [1, 5]) {
     // The year 2026 is a later folder that is there, so nothing looks into it.
     const now = '2025-01-01T00:00:00Z';
-    assert.deepEqual(marked(await thing(missingAs(store, 403), { maxFiles, now })), ['CRL-001 year=2027/catalog.json'], String(maxFiles));
+    assert.deepEqual(marked(await thing(missingAs(store, 403), { maxFiles, now })), both(['year=2027/catalog.json']), String(maxFiles));
     for (const maxMonths of [undefined, 2]) {
       const report = await thing(missingAs(store, 403), { ...LATER, maxFiles, maxMonths });
-      assert.deepEqual(marked(report).filter((name) => name.endsWith('catalog.json')), paths.map((path) => `CRL-001 ${path}`), `${maxFiles} ${maxMonths}`);
+      assert.deepEqual(marked(report).filter((name) => name.endsWith('catalog.json')), both(paths), `${maxFiles} ${maxMonths}`);
       // Without a listing a link is all there is.
       const blind = await thing(missingAs(store, 403), { ...LATER, maxFiles, maxMonths, list: false });
       assert.ok(failed(blind).includes('year=2027/catalog.json'));
@@ -374,7 +428,7 @@ test('a later year or month whose link came during the run has no such field', a
       }
       return fetcher(href, options);
     }, { ...LATER, maxFiles: 1, maxMonths });
-    assert.deepEqual([failed(report), marked(report)], [['year=2027/catalog.json', 'year=2028/catalog.json'], ['CRL-001 year=2027/catalog.json']], String(maxMonths));
+    assert.deepEqual([failed(report), marked(report)], [['year=2027/catalog.json', 'year=2028/catalog.json'], both(['year=2027/catalog.json'])], String(maxMonths));
     // The Catalog of 2026 came after the listing, and so did its link to a month.
     const half = catalogs(['year=2026/month=11']);
     const late = half.read(`${EPAPER}/year=2026/catalog.json`);
@@ -390,14 +444,16 @@ test('the first of the Catalogs that were not read has listed false', async () =
   const all = await thing(missingAs(store, 403));
   assert.deepEqual([marked(all).length, failed(all).length, failed(all, 'OST-CRL-008')], [30, 30, []]);
   const newest = await thing(missingAs(store, 403), { maxMonths: 2 });
-  assert.deepEqual([marked(newest).length, failed(newest).length, marked(newest).at(-1)], [21, 20, 'CRL-008 year=2036/catalog.json']);
+  // The 20 that were read have two each.
+  assert.deepEqual([marked(newest).length, failed(newest).length, failed(newest, 'OST-CRL-008').length], [41, 20, 21]);
+  assert.ok(marked(newest).includes('CRL-008 year=2036/catalog.json'));
 });
 
 test('a Catalog that came after the listing or is over a limit of the tool has no such field', async () => {
   const store = catalogs(['year=2027']);
   const late = store.read(`${EPAPER}/year=2026/catalog.json`);
   for (const maxMonths of [undefined, 2]) {
-    for (const body of [late, 'x'.repeat(LIMITS.jsonBytes + 1)]) {
+    for (const body of [late, 'x'.repeat(LIMITS.jsonBytes + 1), '{', '{"type":"Collection"}']) {
       const fetcher = missingAs(store, 403);
       const report = await thing((href, options) => (href.endsWith('year=2027/catalog.json') ? new Response(body) : fetcher(href, options)), { maxMonths });
       // The late one links a month too, and that link is as new.

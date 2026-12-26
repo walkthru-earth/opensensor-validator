@@ -55,8 +55,9 @@ export const attempt = async ({ report, options }, label, rule, work, isUnlisted
 
 // For a finding about a file that the listing of this Thing does not have. The answer comes at the end of the run, since a
 // later part of the listing can still fail. A local folder has no listing that a store gave, and its list leaves out what is
-// behind a symbolic link.
-const unlisted = (run, store) => (store.local ? undefined : () => run.listed.has(store));
+// behind a symbolic link. path is that of a File Item or a data file. A month Catalog that is newer than the listing can
+// link it, and the run can see that after the finding. Such a file is not known to be missing, so it has no field.
+const unlisted = (run, store, path) => (store.local ? undefined : () => run.listed.has(store) && !run.newer.has(path));
 // The same for a year or month Catalog. isListed says that the listing has it. When its folder was not listed, the Thing
 // has no full listing. wasLinked says that its parent links it and that the link is not known to be newer than the listing.
 // A newer link is not a stale one.
@@ -302,8 +303,10 @@ const linkedItems = ({ names }, monthDoc, month) => {
 };
 
 // The links of a month Catalog against the listing. items has at least the Items of this month, and stems are those. gone
-// gets the Items that are not there. undated is that of the listing, so these can be in it after all.
-const compareLinks = ({ report }, store, month, mine, { items, undated }, stems, gone) => {
+// gets the Items that are not there. undated is that of the listing, so these can be in it after all. isListed says whether
+// the listing has the Catalog. If not, its links are newer than the listing.
+const compareLinks = ({ report, newer }, store, month, mine, { items, undated }, stems, gone, isListed = true) => {
+  if (!isListed) for (const stem of mine) newer.add(`${stem}.json`).add(`${stem}.parquet`);
   for (const stem of mine) if (!items.has(stem)) gone.push({ path: `${stem}.json`, kind: 'item', undated, message: `${month}/catalog.json links it and it is not in the store` });
   for (const stem of stems) if (!mine.has(stem)) report.add('LNK-002', store.label(`${stem}.json`), `${month}/catalog.json does not link it`);
 };
@@ -349,7 +352,7 @@ const walkCatalogs = async (run, store, collection, listed, files, linkedBefore)
       if (!monthDoc) continue;
       const mine = linkedItems(run, monthDoc, month);
       for (const stem of mine) linked.add(stem);
-      if (listed) compareLinks(run, store, month, mine, listed, byMonth.get(month) ?? [], gone);
+      if (listed) compareLinks(run, store, month, mine, listed, byMonth.get(month) ?? [], gone, files.has(`${month}/catalog.json`));
     }
   }
   return { linked, gone, opened };
@@ -429,7 +432,7 @@ const checkPair = async (run, store, stem, { listed, linked, hint, late }) => {
       return;
     }
     // A host writes the Item after the data file, so it can be newer than the listing.
-    const item = await readDocument(run, store, itemPath, 'item', unlisted(run, store));
+    const item = await readDocument(run, store, itemPath, 'item', unlisted(run, store, itemPath));
     pair.noItem = item === null;
     pair.hasItem = !pair.noItem;
     pair.isLate = item !== null && item !== undefined;
@@ -549,9 +552,8 @@ const checkGone = async (run, store, gone, { pairs, stemsOf, hint }) => {
   const first = open.slice(0, GONE_READS);
   run.goneReads = first.length;
   const late = [];
-  const isUnlisted = unlisted(run, store);
   // A newer link is not a stale one.
-  const unlistedAt = (path, { undated, isLater }) => (isLater || undated?.has(path) ? undefined : isUnlisted);
+  const unlistedAt = (path, { undated, isLater }) => (isLater || undated?.has(path) ? undefined : unlisted(run, store, path));
   let away = 0;
   await pool(first, options.concurrency, async (one) => {
     const pair = known.get(one.path);
@@ -559,8 +561,11 @@ const checkGone = async (run, store, gone, { pairs, stemsOf, hint }) => {
     if (doc === null) {
       away += 1;
       missing(one);
-    } else if (one.kind === 'catalog') report.add('CRL-008', store.label(one.path), 'the listing does not have it, so nothing that belongs to it was checked');
-    else late.push({ stem: one.path.slice(0, -'.json'.length), doc, pair, undated: one.undated });
+    } else if (one.kind === 'catalog') {
+      // It is there when it was read, also when it cannot be used.
+      const isUnread = report.has('CRL-001', store.label(one.path));
+      report.add('CRL-008', store.label(one.path), 'the listing does not have it, so nothing that belongs to it was checked', { isUnlisted: isUnread ? unlistedAt(one.path, one) : undefined });
+    } else late.push({ stem: one.path.slice(0, -'.json'.length), doc, pair, undated: one.undated });
   });
   const others = open.slice(GONE_READS);
   if (others.length > 0 && !isBehind && away === first.length) others.forEach(missing);
@@ -822,7 +827,7 @@ const newestMonths = (run, store) => {
       }
       for (const month of year.months) {
         await openMonth(month);
-        if (month.doc && month.listed) compareLinks(run, store, month.folder, month.mine, month.listed, month.listed.items, gone);
+        if (month.doc && month.listed) compareLinks(run, store, month.folder, month.mine, month.listed, month.listed.items, gone, month.hasCatalog);
       }
     }
     await checkLate();
@@ -939,7 +944,7 @@ export const checkThing = async (parent, store, thing) => {
   const label = store.label('collection.json');
   let collection = await readDocument(parent, store, 'collection.json', 'collection');
   if (collection === null) report.add('LNK-001', label, 'the Thing has no Collection');
-  const run = { ...parent, thing: thing ?? collection?.id, collection: collection ?? undefined, laterLinks: [], goneReads: 0 };
+  const run = { ...parent, thing: thing ?? collection?.id, collection: collection ?? undefined, laterLinks: [], goneReads: 0, newer: new Set() };
   // Before the listing, which can already have a finding about it.
   if (pictureOf(collection)) report.pictures.add(store.label(pictureOf(collection)));
   const newest = options.maxMonths === undefined ? undefined : newestMonths(run, store);
