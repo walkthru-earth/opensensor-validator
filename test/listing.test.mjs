@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { LIMITS } from '../src/core/http.mjs';
-import { listMonth, listThing, listThings, listingOf } from '../src/core/listing.mjs';
+import { listMonth, listThing, listingOf, placeIn } from '../src/core/listing.mjs';
 import { validate } from '../src/index.mjs';
 import { Months, monthsBack, run } from './months.mjs';
 import { CORES3, EPAPER, Copy, DAY, FILE, MONTH, spec } from './store.mjs';
@@ -695,7 +695,84 @@ test('a root below a broken escape is not listed and does not stop the check', a
   assert.ok(!newRules(report).includes('CRL-010'));
 });
 
-test('a root in another bucket gives no Things, whatever the folder is called', async () => {
-  const store = { base: 'https://data.example.org/c/', request: () => assert.fail('it asked for a listing') };
-  assert.deepEqual(await listThings(store, { bucketUrl: 'https://data.example.org/b', folder: 'undefined/thing=1/' }), []);
+test('the root is listed through a Thing that is directly in its folder', () => {
+  const at = (base, ...folders) => placeIn({ base: `https://data.example.org/${base}` }, folders.map((folder) => ({ bucketUrl: 'https://data.example.org/b', folder })))?.folder;
+  assert.equal(at('b/x/', 'y/thing=1/', 'x/sub/thing=2/', 'thing=3/', 'xy/thing=4/', 'x/thing=5/', 'x/thing=6/'), 'x/thing=5/');
+  assert.equal(at('b/', 'x/thing=1/', 'thing=2/'), 'thing=2/');
+  assert.equal(at('b/x%23y/', 'x%23y/thing=1/', 'x#y/thing=2/'), 'x#y/thing=2/');
+  assert.equal(at('c/', 'undefined/thing=1/', 'thing=1/'), undefined);
+  assert.equal(at('b/x%/', 'x%/thing=1/'), undefined);
+  assert.equal(at('b/x/'), undefined);
+  // A Thing of another bucket comes first, in a folder with the name of what is not there.
+  const good = { bucketUrl: 'https://data.example.org/b', folder: 'x/thing=2/' };
+  assert.equal(placeIn({ base: 'https://data.example.org/b/x/' }, [{ bucketUrl: 'https://data.example.org/c', folder: 'undefined/thing=1/' }, good]), good);
+});
+
+const FAR = (folder) => ({ rel: 'child', href: `${HOST}/walkthru-earth/${folder}/${EPAPER}/collection.json`, type: 'application/json', title: 'x' });
+// A root in the folder x that links a Thing of another folder first, and then these of its own two.
+const mixed = (t, folder, own, special) => {
+  const [root, far] = [new Copy(t), new Copy(t)];
+  far.remove(CORES3);
+  root.json('catalog.json', (d) => { d.links = [...d.links.filter((l) => l.rel !== 'child'), FAR(folder), ...d.links.filter((l) => own.some((thing) => l.href.includes(thing)))]; });
+  const { fetcher, lists } = host({ [folder]: far, x: root }, special);
+  return async (options = {}) => {
+    lists.length = 0;
+    const report = await validate(`${HOST}/walkthru-earth/x/`, { fetcher, limits, ...options });
+    const at = (rule) => report.findings.filter((f) => f.rule === rule).map((f) => f.path);
+    assert.deepEqual(at('OST-NAM-003'), []);
+    return { report, unlinked: at('OST-LNK-004'), unlisted: at('OST-CRL-004').sort(), roots: lists.filter((prefix) => !prefix.includes('thing=')) };
+  };
+};
+
+test('a root whose first Thing is in another folder is listed through a later one', async (t) => {
+  for (const folder of ['y', 'x/sub']) {
+    const read = mixed(t, folder, [EPAPER]);
+    for (const maxMonths of [undefined, 1]) {
+      const { report, ...found } = await read({ maxMonths });
+      assert.deepEqual(found, { unlinked: [`${CORES3}/`], unlisted: [], roots: ['x/'] }, `${folder} ${maxMonths}`);
+      assert.deepEqual([report.counts.things, report.listing], [3, true], `${folder} ${maxMonths}`);
+    }
+  }
+});
+
+test('a root that links only Things in other folders is said not to be listed', async (t) => {
+  for (const folder of ['y', 'x/sub']) {
+    const read = mixed(t, folder, []);
+    for (const maxMonths of [undefined, 1]) {
+      const { report, ...found } = await read({ maxMonths });
+      assert.deepEqual(found, { unlinked: [], unlisted: [''], roots: [] }, `${folder} ${maxMonths}`);
+      // It speaks of the Things that were checked, and this one was listed.
+      assert.deepEqual([report.counts.things, report.listing], [1, true], `${folder} ${maxMonths}`);
+    }
+    // Nothing is listed at all, and the root is named too.
+    const { report, ...found } = await read({ list: false });
+    assert.deepEqual([found.unlisted.length, found.unlisted[0], report.listing], [2, '', false], folder);
+  }
+});
+
+test('a Thing whose own listing is refused does not keep the root from being listed', async (t) => {
+  const no = (...things) => (name, listed) => (listed && things.some((thing) => name === `x/${thing}/`) ? new Response('', { status: 403 }) : undefined);
+  for (const thing of [EPAPER, CORES3]) {
+    const { report, ...found } = await mixed(t, 'y', [EPAPER, CORES3], no(thing))();
+    assert.deepEqual([found, report.listing], [{ unlinked: [], unlisted: [`${thing}/`], roots: ['x/'] }, false], thing);
+  }
+  const { unlisted, roots } = await mixed(t, 'y', [EPAPER, CORES3], no(EPAPER, CORES3))();
+  assert.deepEqual([unlisted, roots], [['', `${CORES3}/`, `${EPAPER}/`], []]);
+});
+
+test('a store with all Things in its own folder has no word about its root', async (t) => {
+  const store = new Copy(t);
+  for (const options of [{ list: false }, {}]) {
+    const report = await validate(BASE, { ...options, fetcher: server(store, { list: false }).fetcher, limits });
+    assert.deepEqual(report.findings.filter((f) => f.rule === 'OST-CRL-004').map((f) => f.path).sort(), [`${CORES3}/`, `${EPAPER}/`]);
+  }
+});
+
+test('a root with thousands of links to other folders is counted once when its finding is over the limit', async (t) => {
+  const store = new Copy(t);
+  store.json('catalog.json', (d) => { d.links = [...d.links.filter((l) => l.rel !== 'child'), ...Array.from({ length: 3000 }, (_, i) => FAR(`far/${i}`))]; });
+  const { fetcher } = host({ x: store }, (name) => (name.startsWith('far/') ? new Response('', { status: 404 }) : undefined));
+  const report = await validate(`${HOST}/walkthru-earth/x/`, { fetcher, limits });
+  // Each of these Things has the hint too, so listing is false and the numbers say what was left out.
+  assert.deepEqual([report.counts.things, report.listing, report.summary.by_rule['OST-CRL-004'], report.findings_left_out['OST-CRL-004']], [3000, false, 3001, { board: 2001 }]);
 });

@@ -1,7 +1,7 @@
 // The entry point of the checks. It imports nothing of Node, so the same code can run in a browser.
 import pkg from '../../package.json' with { type: 'json' };
 import { Budget, HttpStore, LIMITS, NoListing, NotAFile, Stopped, TooLarge, Unread, isPublicHttps } from './http.mjs';
-import { listThings } from './listing.mjs';
+import { listThings, placeIn } from './listing.mjs';
 import { Report, severitiesOf, show } from './report.mjs';
 import { MODES } from './rules.mjs';
 import { attempt, checkMarkdown, checkThing, readDocument } from './thing.mjs';
@@ -19,9 +19,9 @@ const THING_URL = new RegExp(`/thing=(${UUID})/collection\\.json$`);
 const THING_FOLDER = new RegExp(`^thing=(${UUID})$`);
 
 // The text of an address without its escapes, or undefined when they are not UTF-8.
-const decoded = (text, decode = decodeURIComponent) => {
+const decoded = (text) => {
   try {
-    return decode(text);
+    return decodeURIComponent(text);
   } catch {
     return undefined;
   }
@@ -102,11 +102,12 @@ const checkRoot = async (run, store) => {
 
   // Things of the store that the root does not link.
   let present = local;
-  if (!store.local && run.places.length > 0 && store.child(run.places[0].folder.split('/').at(-2)).base.startsWith(store.base)) {
-    const [place] = run.places;
-    const here = decoded(store.base, decodeURI);
-    const listsRoot = here !== undefined;
-    if (listsRoot) present = await attempt(run, store.label(''), undefined, () => listThings(store, place)) ?? [];
+  const place = store.local ? undefined : placeIn(store, run.places);
+  if (place) {
+    present = await attempt(run, store.label(''), undefined, () => listThings(store, place)) ?? [];
+  } else if (!store.local && things.some(([child, id]) => child.base !== `${store.base}thing=${id}/`)) {
+    // When all Things are in the folder of the root, each one already says that it was not listed.
+    report.add('CRL-004', store.label(''), 'no Thing in the folder of the root was listed, so the root was not listed and a Thing that it does not link stays unseen');
   }
   for (const folder of present.filter((name) => !linked.has(name)).sort()) {
     const id = THING_FOLDER.exec(folder)?.[1];

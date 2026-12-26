@@ -146,7 +146,11 @@ say that the run is not complete.
 - When the last read of the Collection fails, a fault of its extent or its template that this read could explain is not
   reported as one. `OST-CRL-008` says that it was not judged, and the run is not complete. When that Collection is over a
   limit of the tool, the finding names the limit and not the extent or the template.
-- `listing` in the report is true only when every Thing that was checked was listed.
+- The root is listed through the first listed Thing that is directly in its folder. That shows a Thing that the root does not
+  link, `OST-LNK-004`. A root that links a Thing in another folder and has no such listed Thing gives `OST-CRL-004` with an
+  empty path.
+- `listing` in the report is true only when every Thing that was checked was listed. It says nothing about the root, so it
+  can be true together with that `OST-CRL-004`. Look at both when a pass has to cover every Thing.
 
 With `--max-months` the tool goes from the newest month back.
 
