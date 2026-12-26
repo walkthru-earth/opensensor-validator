@@ -24,7 +24,7 @@
     },
     "target": { "type": "string" },
     "mode": { "enum": ["json", "header", "deep"] },
-    "listing": { "description": "Whether every Thing that was checked could be listed. When it is false, files that no Catalog links can stay unseen. With maxMonths it speaks of the months that were checked.", "type": "boolean" },
+    "listing": { "description": "Whether every Thing that was checked could be listed. When it is false, files that no Catalog links can stay unseen. With maxMonths it speaks of the months that were checked. It does not speak of the root. OST-CRL-004 with an empty path says that the root was not listed.", "type": "boolean" },
     "now": { "description": "The present that OST-NAM-004 compares with, in UTC. It is what the caller gave, else the clock at the start of the run.", "type": "string", "format": "date-time" },
     "started": { "type": "string", "format": "date-time" },
     "duration_ms": { "$ref": "#/definitions/count" },
