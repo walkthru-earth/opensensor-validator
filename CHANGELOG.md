@@ -2,7 +2,10 @@
 
 What a caller sees. The pinned commit of stac-opensensor is in `spec.json`.
 
-## Unreleased
+## v0.3.1
+
+The shape of the report, the exports, the needed Node version and the commit of stac-opensensor are those of v0.3.0. Only two
+descriptions in `report.schema.json` have new text.
 
 ### The limit of the findings
 
