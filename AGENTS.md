@@ -84,18 +84,19 @@ flowchart LR
   APP -. "registration form" .-> INTAKE["intake Worker<br/>in opensensor-registry"]
   INTAKE --> REG
   AUTH["sveltia-cms-auth<br/>sign in for the CMS form"] --> REG
-  REG --> DASH["opensensor-space<br/>dashboard"]
+  REG --> BROWSE["Portolan browser<br/>outside tool, explores the Catalog"]
+  REG --> DASH["opensensor-space<br/>analysis and reports"]
 ```
 
 | Repo | Role | Depends on |
 | --- | --- | --- |
 | `opensensor-space-firmware` | Boards write `thing=<uuid>/year=/month=/day=/data_HHMM` Parquet, a STAC File Item per file and one Collection per Thing | `stac-opensensor` |
-| `opensensor-space-mobile` | Phone app. Sets up a Thing, syncs files, sets the upload target, opens the registration form | firmware wire contract, intake API |
+| `opensensor-space-mobile` | Phone and web app. Sets up a Thing, syncs files, sets the upload target, opens the registration form | firmware wire contract, intake API |
 | `stac-opensensor` | The spec, schemas and column list. Always use a pinned commit, the published schema pages can be older | none |
 | `opensensor-registry` | `things/<uuid>.yaml` entries, the entry check, the daily build of the Catalog and page, the Sveltia form under `admin/`, the no-account intake under `intake/` | spec, validator, sign in worker |
 | `opensensor-validator` | Checks STAC documents, links and Parquet footers of a store. Rules have the prefix `OST-` | spec |
 | `sveltia-cms-auth` | Cloudflare Worker for GitHub sign in from the CMS form | none |
-| `opensensor-space` | Public dashboard | registry output |
+| `opensensor-space` | Public site for analysis, reports and blog posts. The dashboard there today is old and will be replaced | registry output |
 
 Rules that hold in every repo.
 
@@ -103,6 +104,8 @@ Rules that hold in every repo.
 - One scheduled run a day on GitHub runners.
 - The spec is the contract. A change that another repo can observe starts there.
 - No backward compatibility yet. Change a contract in all its consumers together.
+- Each part has one job. The app is for setup, collecting and quick insights, the registry for the list and the checks, the Portolan browser for exploring, and `opensensor-space` for analysis.
+- Text for people is in English and Egyptian Arabic, right to left and in the Cairo font, and more languages can be added. The CoreS3 screen stays in English. Machine output, logs and docs for developers stay in English. The plan is `opensensor-registry` issue 27.
 - No secret values, no real email addresses and no detail about a weakness of a live service in any repo, issue or pull request.
 - Every change is a branch and a pull request. The owner's open tasks are in `opensensor-space-firmware` issue 333.
 - No long dashes, colons or semicolons in prose. Plain words.
