@@ -188,7 +188,7 @@ test('a File Item that comes after its data file was listed is found', async (t)
     for (const maxMonths of [undefined, 1]) {
       for (const mode of ['header', 'deep']) {
         const report = await check(store, /data_0315\.json/, { mode, maxMonths });
-        assert.deepEqual([report.result, newRules(report), report.counts.items, report.counts.data_files], ['pass', [], 4, 4], `${linked} ${maxMonths} ${mode}`);
+        assert.deepEqual([report.result, newRules(report), report.counts.items, report.counts.data_files], [linked ? 'pass' : 'fail', linked ? [] : ['LNK-002'], 4, 4], `${linked} ${maxMonths} ${mode}`);
       }
     }
   }
@@ -277,5 +277,79 @@ test('the files are compared again with a late one, and with the Collection of t
     // One that stays behind is a fault.
     const behind = await validate(BASE, { mode: 'json', maxMonths, limits, fetcher: (href, options) => (href.endsWith(path) ? new Response(JSON.stringify(old)) : fetcher(href, options)) });
     assert.deepEqual(newRules(behind), ['COL-003'], String(maxMonths));
+  }
+});
+
+test('the links of a File Item that comes after its data file was listed are checked', async (t) => {
+  // The host writes the link after the Catalog was read for the first time.
+  const store = new Copy(t);
+  const before = JSON.parse(store.read(`${MONTH}/catalog.json`));
+  before.links = before.links.filter((l) => !l.href.includes('data_0315'));
+  const { fetcher } = hiding(store, /data_0315\.json/);
+  let late = false;
+  const report = await validate(BASE, { limits, fetcher: (href, options) => {
+    if (href.endsWith('data_0315.json')) late = true;
+    return href.endsWith(`${MONTH}/catalog.json`) && !late ? new Response(JSON.stringify(before)) : fetcher(href, options);
+  } });
+  assert.deepEqual([newRules(report), report.result], [[], 'pass']);
+  // The Catalog goes away between its two reads.
+  let reads = 0;
+  const away = await validate(BASE, { limits, fetcher: (href, options) => {
+    if (!href.endsWith(`${MONTH}/catalog.json`)) return fetcher(href, options);
+    reads += 1;
+    return reads > 1 ? new Response('', { status: 404 }) : new Response(JSON.stringify(before));
+  } });
+  assert.deepEqual([newRules(away), away.result], [['CRL-001'], 'incomplete']);
+  // A month that no Catalog links and that had no File Item in the listing.
+  const alone = new Copy(t);
+  const year = MONTH.split('/').slice(0, 2).join('/');
+  alone.json(`${year}/catalog.json`, (d) => { d.links = d.links.filter((l) => l.rel !== 'child'); });
+  for (const maxMonths of [undefined, 1]) {
+    const unlinked = await check(alone, new RegExp(`${DAY}/.*json`), { maxMonths });
+    assert.notEqual(unlinked.result, 'pass', String(maxMonths));
+    assert.deepEqual(newRules(unlinked), [maxMonths ? 'LNK-003' : 'CRL-008'], String(maxMonths));
+  }
+});
+
+test('a File Item that was read with its data file needs no read of its own later', async () => {
+  const store = new Months(monthsBack('2026-12', 1), 24);
+  for (const maxMonths of [undefined, 1]) {
+    const { fetcher } = hiding(store, /day=\d\d\/.*json/);
+    const full = await validate(`${BASE}${EPAPER}/`, { maxMonths, limits, fetcher: server(store, { pageSize: 1000 }).fetcher });
+    const report = await validate(`${BASE}${EPAPER}/`, { maxMonths, limits, fetcher });
+    assert.deepEqual([report.counts, report.summary.by_rule], [full.counts, full.summary.by_rule], String(maxMonths));
+  }
+});
+
+test('one File Item that came late shows that the listing is behind', async (t) => {
+  // The data file of 0315 is listed. 30 other links are not, and the first 20 of them are gone.
+  const store = new Copy(t);
+  store.json(`${MONTH}/catalog.json`, (d) => { for (let i = 2; i < 32; i += 1) d.links.push(link('item', `./day=22/data_0000_${String(i).padStart(2, '0')}.json`)); });
+  for (const maxMonths of [undefined, 1]) {
+    const report = await check(store, /data_0315\.json/, { maxMonths });
+    assert.equal(report.summary.by_rule['OST-LNK-001'], 20);
+    assert.match(report.findings.find((f) => f.rule === 'OST-CRL-008').message, /first of 10 linked/);
+  }
+});
+
+test('a Collection that is newer than the late File Item is the one for its extent and its years', async (t) => {
+  const store = new Copy(t);
+  const path = `${DAY.split('/')[0]}/collection.json`;
+  const now = JSON.parse(store.read(path));
+  const old = { ...now, updated: JSON.parse(store.read(`${DAY}/data_0300_02.json`)).properties.end_datetime };
+  // A year has a link when the Collection reaches into it.
+  const next = { ...now, updated: '2027-01-01T00:14:59Z', links: now.links.flatMap((l) => (l.rel === 'child' ? [l, JSON.parse(JSON.stringify(l).replaceAll('2026', '2027'))] : [l])) };
+  for (const [hidden, mode] of [[/data_0315\.json/, 'header'], [/data_0315/, 'json']]) {
+    for (const maxMonths of [undefined, 1]) {
+      for (const [doc, rules] of [[now, []], [next, ['CRL-008']]]) {
+        const { fetcher } = hiding(store, hidden);
+        let late = false;
+        const report = await validate(BASE, { mode, maxMonths, limits, fetcher: (href, options) => {
+          if (href.endsWith('data_0315.json')) late = true;
+          return href.endsWith(path) ? new Response(JSON.stringify(late ? doc : old)) : fetcher(href, options);
+        } });
+        assert.deepEqual([newRules(report), report.result], [rules, rules.length === 0 ? 'pass' : 'incomplete'], `${mode} ${maxMonths} ${rules}`);
+      }
+    }
   }
 });
