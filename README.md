@@ -83,7 +83,7 @@ about what was left out. That alone does not make a run `incomplete`.
 
 The report holds at most 1000 findings of one rule for each kind of document, so a host with many broken Catalogs never
 hides a fault of a board. The kinds are `host` for a Catalog, its two guides and `items.parquet`, `thumbnail` for the
-picture that a Collection names, and `board` for everything else. `findings_left_out` says how many more there are, by
+picture that a Collection names, and `board` for everything else, also the two guides of the root Catalog. `findings_left_out` says how many more there are, by
 rule and kind, such as `{ "OST-DOC-001": { "host": 12 } }`. In v0.1.0 it was one number for each rule, and the limit was
 for the rule alone. The counts in `summary` and the result take in all of them, so use those and not the length of
 `findings`.
@@ -127,8 +127,12 @@ With `--max-months` the tool goes from the newest month back.
   newest files.
 - With a listing, a linked month that is not in it is `OST-LNK-001` and does not count as one of the months. Without one it
   does count.
-- It goes past at most 10 years with no month, since each one costs a read.
-- A folder that is not a year or a month is reported and not looked into.
+- It goes past at most 10 years with no month, since each one costs a read. Older years then give `OST-CRL-008`, so the run is
+  `incomplete`.
+- A folder that is not a year or a month can hold a data file too. After the data files it looks into 10 of these, at one
+  page of the listing each. What is beyond that gives `OST-CRL-008`.
+- With a listing it reads the Collection again when a second month was listed before the files are compared with it, since
+  a board can upload in between. That costs one request. Only the extent is compared with that newer Collection.
 - In a local folder it still looks at every name, but reads and reports only what belongs to these months.
 
 ## Safety

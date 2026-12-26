@@ -84,8 +84,9 @@ for (const list of LISTS) {
     const slow = async (url) => {
       const where = decodeURIComponent(url.href);
       const older = store.months.slice(1).some((month) => where.includes(month));
-      const guide = /year=.*\.md$/.test(where);
-      if (older || guide) await new Promise((done) => { setTimeout(done, totalMs + 100); });
+      // With a listing no Catalog is needed to find a file.
+      const host = /year=.*(\.md|\/catalog\.json)$/.test(where) && (list || where.endsWith('.md'));
+      if (older || host) await new Promise((done) => { setTimeout(done, totalMs + 100); });
     };
     // The stand-in takes an answer only, so the wait comes before it.
     const { fetcher, seen } = server(store, { list, pageSize: 1000 });
@@ -187,7 +188,7 @@ test('a folder and the web give the same findings with maxMonths', async (t) => 
   const local = await validate(join(folder, EPAPER), { mode: 'json', maxMonths: 3 });
   assert.deepEqual(list(local), list(web.report));
   assert.deepEqual(web.rules, ['CRL-012', 'NAM-001', 'NAM-002', 'NAM-003']);
-  assert.deepEqual(found(local, 'NAM-002').map((f) => f.path), ['year=2026/month=13/', 'year=2026/x.parquet', 'year=26/']);
+  assert.deepEqual(found(local, 'NAM-002').map((f) => f.path), ['year=2026/month=13/x.parquet', 'year=2026/x.parquet', 'year=26/x.parquet']);
   assert.equal(local.counts.items, 6);
   // A link in a month that is left out is one of its files. In a month that is checked it is reported.
   symlinkSync(folder, join(folder, EPAPER, store.months[3], 'day=24'));
@@ -240,6 +241,118 @@ test('the thumbnail has its kind from the first finding on', async (t) => {
   assert.deepEqual(early, [['NAM-003', true], ['NAM-003', true]]);
 });
 
+// The board writes while the run goes on, just before the second month is listed.
+const writing = (store, write) => (url) => {
+  if (url.searchParams.get('prefix')?.endsWith(`${store.months[1]}/`)) write();
+  return undefined;
+};
+
+test('a Collection that is newer than the listing is compared with the extent only', async () => {
+  const template = make(3);
+  const changed = await run(template, { maxMonths: 2, special: writing(template, () => template.json('collection.json', (d) => {
+    d.links.find((l) => l.title === 'Board template')['file:checksum'] = `1220${'0'.repeat(64)}`;
+  })) });
+  // One read finds the Thing, one is before the listing and two come after the first and the second month.
+  assert.equal(changed.asked.filter((path) => path === 'collection.json').length, 4);
+  assert.ok(!changed.rules.includes('COL-008'), changed.rules.join(' '));
+  const year = make(3);
+  const next = new Months(['year=2027/month=01', ...year.months]);
+  const { rules } = await run(year, { mode: 'json', maxMonths: 2, special: writing(year, () => {
+    for (const path of next.files()) year.set(path.slice(EPAPER.length + 1), next.read(path));
+  }) });
+  assert.deepEqual(rules, ['CRL-012']);
+});
+
+test('a year link that comes with the first new read of the Collection is not said to be dead', async () => {
+  const store = make(2);
+  const next = new Months(['year=2027/month=01', ...store.months]).read(`${EPAPER}/collection.json`);
+  const special = (url) => {
+    if (url.searchParams.get('prefix')?.endsWith(`${store.months[0]}/`)) store.set('collection.json', next);
+    return undefined;
+  };
+  assert.deepEqual((await run(store, { mode: 'json', maxMonths: 1, special })).rules, ['CRL-012']);
+});
+
+test('a Collection that goes away during the run is a failed read', async () => {
+  for (const nth of [3, 4]) {
+    let reads = 0;
+    const special = (url) => {
+      if (!url.pathname.endsWith('/collection.json')) return undefined;
+      reads += 1;
+      return reads >= nth ? new Response('', { status: 404 }) : undefined;
+    };
+    const { report, rules } = await run(make(2), { mode: 'json', maxMonths: 2, special });
+    assert.deepEqual([rules, report.result], [['CRL-001'], 'incomplete'], String(nth));
+  }
+});
+
+test('a folder out of place is looked into, with the result of a run without the option', async (t) => {
+  for (const path of ['year=2026/foo/data_0000.parquet', 'year=2026/day=23/data_0000.parquet', 'year=2026/Month=12/day=23/data_0000.parquet', 'year=2026/month=1/day=23/data_0000.parquet',
+    'year=26/month=12/day=23/data_0000.parquet', 'Year=2026/data_0000.parquet', 'foo/data_0000.parquet', 'year=2026/foo/notes.txt', 'year=2026/month=13/catalog.json']) {
+    const store = make(2);
+    store.set(path, 'x');
+    const facts = (report) => [report.result, report.complete, report.partial, report.findings.filter((f) => f.rule !== 'OST-COL-006').map((f) => [f.rule, f.path])];
+    const without = facts((await run(store, { mode: 'json' })).report);
+    assert.deepEqual(facts((await run(store, { mode: 'json', maxMonths: 3 })).report), without, path);
+    // Some file systems take these two names for the same one.
+    if (/Month|Year/.test(path)) continue;
+    const folder = mkdtempSync(join(tmpdir(), 'opensensor-months-'));
+    t.after(() => rmSync(folder, { recursive: true, force: true }));
+    for (const name of store.files()) {
+      mkdirSync(dirname(join(folder, name)), { recursive: true });
+      writeFileSync(join(folder, name), store.read(name));
+    }
+    assert.deepEqual(facts(await validate(join(folder, EPAPER), { mode: 'json', maxMonths: 3 })), without, path);
+  }
+});
+
+test('folders out of place that are not looked into make the run incomplete', async () => {
+  const many = make(2);
+  for (let i = 0; i < 50; i += 1) many.set(`year=2026/x${i + 10}/notes.txt`, 'x');
+  const few = await run(many, { mode: 'json', maxMonths: 2 });
+  assert.deepEqual([few.report.result, few.rules], ['incomplete', ['CRL-008', 'NAM-003']]);
+  assert.equal(few.asked.filter((path) => path.startsWith('list year=2026/x')).length, 10);
+  assert.match(found(few.report, 'CRL-008')[0].message, /40 folders/);
+  // The first page of a long one still shows its fault.
+  const long = make(2);
+  for (let i = 0; i < 1500; i += 1) long.set(`year=2026/foo/${i}.parquet`, 'x');
+  const cut = await run(long, { mode: 'json', maxMonths: 2 });
+  assert.deepEqual([cut.report.result, cut.report.complete, cut.rules], ['fail', false, ['CRL-008', 'NAM-002']]);
+  assert.equal(cut.asked.filter((path) => path === 'list year=2026/foo/').length, 1);
+  // A linked name that is no month is not opened, also when it is in the store.
+  const linked = make(1);
+  linked.set('year=2026/month=13/catalog.json', '{');
+  linked.json('year=2026/catalog.json', (d) => { d.links.push({ rel: 'child', href: './month=13/catalog.json', type: 'application/json', title: 'x' }); });
+  const { report } = await run(linked, { mode: 'json', maxMonths: 2 });
+  assert.equal(report.partial, true);
+});
+
+test('the stop after ten years with no month is a limit and never a pass', async () => {
+  const store = new Months(['year=2026/month=12', 'year=2010/month=05']);
+  const { report, rules } = await run(store, { list: false, mode: 'json', maxMonths: 3 });
+  assert.deepEqual([report.result, report.complete, report.counts.items], ['incomplete', false, 1]);
+  assert.deepEqual(rules, ['CRL-004', 'CRL-008']);
+});
+
+test('a month with a Catalog and no File Item that no document links is as without the option', async () => {
+  const store = make(2);
+  const [month] = store.months;
+  store.remove(`${month}/day=23`);
+  store.json('year=2026/catalog.json', (d) => { d.links = d.links.filter((l) => !l.href.includes('month=12')); });
+  const { asked, rules } = await run(store, { mode: 'json', maxMonths: 2 });
+  assert.deepEqual(rules, (await run(store, { mode: 'json' })).rules);
+  assert.ok(!asked.includes(`${month}/catalog.json`));
+});
+
+test('the Catalogs look stale only when the newest month was not listed', async () => {
+  for (const [nth, stale] of [[0, true], [1, false]]) {
+    const store = make(3);
+    store.json('collection.json', (d) => { d.updated = '2026-12-25T00:00:00Z'; });
+    const special = (url) => (url.searchParams.get('prefix')?.endsWith(`${store.months[nth]}/`) ? new Response('', { status: 500 }) : undefined);
+    assert.equal((await run(store, { mode: 'json', maxMonths: 2, special })).rules.includes('LNK-005'), stale);
+  }
+});
+
 // Hostile stores
 
 test('hostile links of a Collection and a Catalog cost a few reads', async () => {
@@ -249,7 +362,7 @@ test('hostile links of a Collection and a Catalog cost a few reads', async () =>
   const dead = await run(store, { list: false, mode: 'json', maxMonths: 1 });
   assert.ok(dead.asked.length < 40, `${dead.asked.length} reads`);
   assert.notEqual(dead.report.result, 'pass');
-  assert.equal(dead.report.partial, true);
+  assert.equal(dead.report.complete, false);
   // With a listing the years that are not there are named without a read, and the files are still found.
   const listed = await run(store, { mode: 'json', maxMonths: 1 });
   assert.ok(listed.asked.length < 20);

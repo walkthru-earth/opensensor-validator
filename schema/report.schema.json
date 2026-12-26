@@ -66,7 +66,7 @@
       }
     },
     "findings_left_out": {
-      "description": "How many findings of a rule are not in findings, by the kind of document they are about, since the report holds at most 1000 of one rule and kind. host is a Catalog, its guides or items.parquet, thumbnail is the picture that a Collection names, and board is everything else. summary and result count them all.",
+      "description": "How many findings of a rule are not in findings, by the kind of document they are about, since the report holds at most 1000 of one rule and kind. host is a Catalog, its guides or items.parquet, thumbnail is the picture that a Collection names, and board is everything else, also the two guides of the root Catalog. summary and result count them all.",
       "type": "object",
       "propertyNames": { "$ref": "#/definitions/rule" },
       "additionalProperties": {
