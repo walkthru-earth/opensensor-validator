@@ -172,6 +172,57 @@ const isDate = (y, m, d) => {
   return date.getUTCFullYear() === Number(y) && date.getUTCMonth() === Number(m) - 1 && date.getUTCDate() === Number(d);
 };
 
+// Files that start after the time of the run
+
+// How far a file can start after the time of the run, for time zones and small errors of a clock.
+const MARGIN_MS = 86_400_000;
+const WINDOW_MS = 900_000;
+// latest is the last start that is no finding. edge is the path of its window, such as year=2026/month=12/day=27/data_0315.
+// Paths of the layout are in the order of time, so a later one is a larger text. A folder is compared with as much of it.
+export const futureOf = (now) => {
+  const latest = Math.min(now + MARGIN_MS, Date.UTC(9999, 11, 31, 23, 59));
+  const [, year, month, day, hour, minute] = /^(\d+)-(\d\d)-(\d\d)T(\d\d):(\d\d)/.exec(new Date(Math.floor(latest / WINDOW_MS) * WINDOW_MS).toISOString());
+  return { latest, edge: `year=${year}/month=${month}/day=${day}/data_${hour}${minute}` };
+};
+const ALL_FUTURE = 'no file was checked, since all that were found start more than one day after the time of the run';
+const isPart = ({ maxFiles, maxMonths }) => maxFiles !== undefined || maxMonths !== undefined;
+const isLater = (path, edge) => path.slice(0, edge.length) > edge.slice(0, path.length);
+const startOf = (path) => {
+  const [, year, month = '01', day = '01', hour = '00', minute = '00'] = /^year=(\d{4})(?:\/month=(\d\d)(?:\/day=(\d\d)(?:\/data_(\d\d)(\d\d))?)?)?/.exec(path);
+  return isDate(year, month, day) ? Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute)) : undefined;
+};
+// The path of a file without its end, or its largest folder, when all of that starts after the margin. Else undefined, also
+// for a folder that is no date.
+const futureAt = ({ future: { edge } }, path) => {
+  if (!isLater(path, edge)) return undefined;
+  const parts = path.split('/');
+  return parts.map((_, i) => parts.slice(0, i + 1).join('/')).find((name) => isLater(name, edge) && startOf(name) !== undefined);
+};
+// count is the number of files that are known, or undefined for a folder that is only known by its name. With maxFiles or
+// maxMonths nothing of it is read.
+const reportFuture = (run, store, at, count) => {
+  const { report, options, future } = run;
+  const isFile = at.split('/').length === 4;
+  const what = isFile ? 'the file starts' : count === undefined ? 'the folder starts' : `the folder has ${count} ${count === 1 ? 'file' : 'files'} and starts`;
+  const text = (ms) => new Date(ms).toISOString();
+  report.add('NAM-004', store.label(isFile ? `${at}.parquet` : `${at}/`), `${what} more than one day after the time of the run${isPart(options) ? ', so it was not looked into' : ''}`, { expected: `${text(future.latest)} at the latest`, actual: text(startOf(at)) });
+  if (!isPart(options)) return;
+  run.hasFuture = true;
+  report.leftFuture = true;
+};
+// Reports the files that start after the margin, and gives those that are checked. With maxFiles or maxMonths these are the
+// present ones only, so that no file of the future takes the place of one.
+const takePresent = (run, store, stems) => {
+  const counts = new Map();
+  const present = stems.filter((stem) => {
+    const at = futureAt(run, stem);
+    if (at !== undefined) counts.set(at, (counts.get(at) ?? 0) + 1);
+    return at === undefined;
+  });
+  for (const [at, count] of counts) reportFuture(run, store, at, count);
+  return isPart(run.options) ? present : stems;
+};
+
 // Sorts the listed objects into Items and data files, and reports names that are not part of the layout. A Catalog can link
 // a File Item in a folder that is no date, so undated keeps what the listing has there.
 const sortFiles = ({ report, names }, store, paths) => {
@@ -234,7 +285,8 @@ const compareLinks = ({ report }, store, month, mine, { items, undated }, stems,
 };
 
 // Walks the year and month Catalogs. Returns the stems the month Catalogs link, and in gone what the listing does not have.
-const walkCatalogs = async (run, store, collection, listed) => {
+// With maxFiles a folder of the future is not opened. files has every name of the listing.
+const walkCatalogs = async (run, store, collection, listed, files) => {
   const linked = new Set();
   const gone = [];
   // Whether each month that was looked at has a Catalog that can be used.
@@ -248,11 +300,22 @@ const walkCatalogs = async (run, store, collection, listed) => {
     return doc;
   };
 
+  let folders;
+  const isSkipped = (folder) => {
+    if (!isPart(run.options) || futureAt(run, folder) === undefined) return false;
+    folders ??= files && new Set([...files.keys()].flatMap((path) => [path.split('/', 1)[0], path.split('/', 2).join('/')]));
+    if (folders && !folders.has(folder)) gone.push({ path: `${folder}/catalog.json`, kind: 'catalog', message: 'its parent links it and it is not in the store' });
+    else reportFuture(run, store, folder);
+    return true;
+  };
+
   const years = linkedYears(collection);
   for (const year of [...new Set([...years, ...byYear.keys()])].sort()) {
+    if (isSkipped(year)) continue;
     const yearDoc = await open(year, collection ? years.has(year) : undefined);
     const months = linkedMonths(yearDoc, year);
     for (const month of [...new Set([...months, ...(byYear.get(year) ?? [])])].sort()) {
+      if (isSkipped(month)) continue;
       const monthDoc = await open(month, yearDoc ? months.has(month) : undefined);
       opened.set(month, Boolean(monthDoc));
       if (!monthDoc) continue;
@@ -357,7 +420,7 @@ const checkPair = async (run, store, stem, { listed, linked, hint, late }) => {
 };
 
 // The Collection against all File Items that were read.
-const checkExtent = ({ report, spec, collection, options }, store, pairs, listed) => {
+const checkExtent = ({ report, spec, collection, options, hasFuture }, store, pairs, listed) => {
   const { microsOf } = spec.canonical;
   const label = store.label('collection.json');
   const micros = (text) => (typeof text === 'string' ? microsOf(text) : NaN);
@@ -377,7 +440,8 @@ const checkExtent = ({ report, spec, collection, options }, store, pairs, listed
     const out = seen.find(({ bbox }) => isBox(bbox) && !(box[0] <= bbox[0] + 1e-9 && box[1] <= bbox[1] + 1e-9 && box[2] >= bbox[2] - 1e-9 && box[3] >= bbox[3] - 1e-9));
     if (out) report.add('COL-005', label, `${out.stem}.json is outside`, { expected: out.bbox, actual: box });
   }
-  if (!listed && micros(updated) > last.end) {
+  // A newer file that was left out can be the one that updated stands for.
+  if (!listed && !hasFuture && micros(updated) > last.end) {
     report.add('LNK-005', label, `${last.stem}.json is the newest one a month Catalog links`, { expected: updated, actual: text(last.end) });
   }
   if (!listed || options.maxFiles !== undefined || options.maxMonths !== undefined) return;
@@ -388,7 +452,7 @@ const checkExtent = ({ report, spec, collection, options }, store, pairs, listed
 };
 
 // The files of a Thing against each other. again is the Collection when it was read again, or the same one.
-const checkSeries = ({ report, spec, collection }, store, pairs, again) => {
+const checkSeries = ({ report, spec, collection, hasFuture }, store, pairs, again) => {
   const files = pairs.filter((p) => p.facts?.start !== undefined).map((p) => p.facts).sort((a, b) => a.start - b.start || a.end - b.end);
   let latest;
   for (const file of files) {
@@ -406,7 +470,8 @@ const checkSeries = ({ report, spec, collection }, store, pairs, again) => {
       const before = mine[i - 1];
       if (!before) return;
       if (file.counter === before.counter) report.add('SER-003', file.path, `${before.path} has the counter ${file.counter} too`);
-      else if (file.counter > before.counter + 1) report.add('SER-004', file.path, `the file before it, ${before.path}, has counter ${before.counter}, this one has ${file.counter}`);
+      // One that was left out can have the counter.
+      else if (!hasFuture && file.counter > before.counter + 1) report.add('SER-004', file.path, `the file before it, ${before.path}, has counter ${before.counter}, this one has ${file.counter}`);
     });
   }
   const ready = pairs.filter((p) => p.item && p.facts?.footer && p.facts.end !== undefined);
@@ -419,7 +484,10 @@ const checkSeries = ({ report, spec, collection }, store, pairs, again) => {
   const want = newest.facts.footer.template.sha256;
   // A board can change its template between the two reads, so one that fits is enough.
   const now = templateDigestOf(again) ?? digest;
-  if (want !== digest && want !== now) report.add('COL-008', store.label('collection.json'), `the newest file is ${newest.facts.path}`, { expected: want, actual: now });
+  if (want === digest || want === now) return;
+  // A file that was left out is newer, and the link can be right for that one.
+  if (hasFuture) report.add('CRL-008', store.label('collection.json'), 'its template was not judged, since it is not that of the newest file that was checked and files after the time of the run were left out');
+  else report.add('COL-008', store.label('collection.json'), `the newest file is ${newest.facts.path}`, { expected: want, actual: now });
 };
 
 // The files that were read against the Collection and against each other.
@@ -447,7 +515,10 @@ const checkGone = async (run, store, gone, { pairs, stemsOf, hint }) => {
     : report.add('LNK-001', store.label(path), message));
   const known = new Map(pairs.map((pair) => [`${pair.stem}.json`, pair]));
   // The check of a data file has read some of the Items already.
-  const open = gone.filter(({ path }) => !known.get(path)?.hasItem).sort((a, b) => (a.path < b.path ? 1 : -1));
+  const open = gone.filter(({ path }) => !known.get(path)?.hasItem)
+    .map((one) => ({ ...one, isLast: isPart(options) && futureAt(run, one.path) !== undefined }))
+    // What starts after the margin comes last, so it takes the read of no present one.
+    .sort((a, b) => a.isLast - b.isLast || (a.path < b.path ? 1 : -1));
   const isBehind = pairs.some(({ isLate }) => isLate);
   const first = open.slice(0, GONE_READS);
   const late = [];
@@ -470,7 +541,7 @@ const checkGone = async (run, store, gone, { pairs, stemsOf, hint }) => {
 
   const stems = new Set(stemsOf());
   const before = stems.size;
-  for (const { stem } of late) stems.add(stem);
+  for (const stem of takePresent(run, store, late.map((one) => one.stem))) stems.add(stem);
   const newest = options.maxFiles === undefined ? stems : new Set([...stems].sort().slice(-options.maxFiles));
   const fresh = late.filter(({ stem, pair }) => !pair && newest.has(stem));
   await pool(fresh, options.concurrency, async ({ stem, doc, undated }) => { pairs.push(await checkPair(run, store, stem, { hint, late: { doc, isUnlisted: unlistedAt(`${stem}.parquet`, undated) } })); });
@@ -581,6 +652,8 @@ const newestMonths = (run, store) => {
   const left = { months: 0, years: 0, links: 0 };
   // The years that the Collection linked before anything was listed. A later link can be newer than its Catalog.
   const linkedBefore = linkedYears(run.collection);
+  // The listed years that start after the margin. Nothing looks into them.
+  const later = new Set();
   // The newest Collection that was read. Only the extent, the template and the links to years are taken from it.
   let latest;
   let view;
@@ -593,6 +666,14 @@ const newestMonths = (run, store) => {
     if (known.of !== run.collection || !known.years) known = { of: run.collection, years: linkedYears(run.collection) };
     return known.years;
   };
+  // Reports the folders that start after the margin and gives the others.
+  const presentOf = (folders) => folders.filter((folder) => {
+    if (futureAt(run, folder) === undefined) return true;
+    reportFuture(run, store, folder);
+    return false;
+  });
+  // A month that has only files of the future does not count as one. Only the month in which the margin ends can be that.
+  const counted = () => months.filter(({ isFuture }) => !isFuture);
   // Asks the listing for one part. After one failure the Catalogs lead on, and nothing asks it again.
   const ask = async (work) => {
     if (!view) return undefined;
@@ -647,7 +728,9 @@ const newestMonths = (run, store) => {
       checkLevel(found, YEAR_FOLDER);
       top = new Set(found.files);
     }
-    const folders = newestFirst(found ? found.folders : yearLinks(), YEAR_FOLDER);
+    const all = newestFirst(found ? found.folders : yearLinks(), YEAR_FOLDER);
+    const folders = presentOf(all);
+    for (const folder of all.slice(0, all.length - folders.length)) later.add(folder);
     let empty = 0;
     for (const [i, folder] of folders.entries()) {
       const year = { folder, months: [] };
@@ -657,7 +740,7 @@ const newestMonths = (run, store) => {
         checkLevel(level, MONTH_FOLDER);
         year.names = new Set(level.folders);
       } else await openYear(year);
-      const inYear = newestFirst(level ? level.folders : year.linked, MONTH_FOLDER);
+      const inYear = presentOf(newestFirst(level ? level.folders : year.linked, MONTH_FOLDER));
       if (inYear.length === 0) empty += 1;
       for (const [j, name] of inYear.entries()) {
         const month = { folder: name, year };
@@ -665,10 +748,11 @@ const newestMonths = (run, store) => {
         if (paths) month.listed = sortFiles(run, store, paths);
         months.push(month);
         year.months.push(month);
-        const last = months.length === options.maxMonths;
+        const last = counted().length === options.maxMonths;
         if (last) Object.assign(left, { months: inYear.length - j - 1, years: folders.length - i - 1 });
         yield month;
-        if (last) return;
+        if (last && !month.isFuture) return;
+        if (last) Object.assign(left, { months: 0, years: 0 });
       }
       if (empty === EMPTY_YEARS && i + 1 < folders.length) {
         left.years = folders.length - i - 1;
@@ -697,7 +781,7 @@ const newestMonths = (run, store) => {
 
   // What only the host writes, the Catalogs first and then the guides. checkLate gets what the listing does not have.
   const checkHost = async (checkLate) => {
-    if (top) addGone(new Set([...yearLinks(), ...linkedYears(latest)]), new Set(years.map(({ folder }) => folder)));
+    if (top) addGone(new Set([...yearLinks(), ...linkedYears(latest)]), new Set([...later, ...years.map(({ folder }) => folder)]));
     for (const year of years) {
       if (yearLinks().has(year.folder) || year.months.some((m) => m.listed?.items.size > 0)) await openYear(year);
       if (year.names && year.doc) {
@@ -757,14 +841,14 @@ const newestMonths = (run, store) => {
         await files.compare(latest);
       };
       const checkLate = async () => {
-        const stemsOf = () => months.flatMap(({ listed, mine = [] }) => (listed ? [...listed.items, ...listed.data] : [...mine]));
+        const stemsOf = () => months.flatMap(({ present = [] }) => present);
         const late = await checkGone(run, store, gone, { pairs, stemsOf, hint });
         if (!late) return;
         chosen += late.chosen;
         more = late.chosen;
         total += late.total;
         const newest = store.local ? latest : await readAgain(run, store);
-        const seen = new Set([...yearLinks(), ...linkedYears(latest), ...years.map(({ folder }) => folder)]);
+        const seen = new Set([...yearLinks(), ...linkedYears(latest), ...later, ...years.map(({ folder }) => folder)]);
         reportNewYears(run, store, newest, (year) => seen.has(year) || isLeftOut(year));
         await files.compare(newest);
       };
@@ -772,7 +856,10 @@ const newestMonths = (run, store) => {
         const month = step.value;
         if (!month.listed) await openMonth(month);
         const { listed, mine = new Set() } = month;
-        const stems = [...(listed ? new Set([...listed.items, ...listed.data]) : mine)].sort();
+        const all = [...(listed ? new Set([...listed.items, ...listed.data]) : mine)].sort();
+        const stems = takePresent(run, store, all);
+        month.present = stems;
+        month.isFuture = all.length > 0 && stems.length === 0;
         total += stems.length;
         const newest = stems.slice(Math.max(0, stems.length - room()));
         chosen += newest.length;
@@ -780,7 +867,7 @@ const newestMonths = (run, store) => {
         // At once when no more files are read, since the time can end in the next month.
         if (room() === 0) await compare();
       }
-      if (total === 0) report.add('CRL-009', here, view ? 'the months that were checked have no data file and no File Item' : 'no Catalog of the months that were checked links a File Item, and there is no listing');
+      if (total === 0) report.add('CRL-009', here, run.hasFuture ? ALL_FUTURE : view ? 'the months that were checked have no data file and no File Item' : 'no Catalog of the months that were checked links a File Item, and there is no listing');
       await compare();
       await checkOthers();
       if (view) run.listed.add(store);
@@ -790,7 +877,8 @@ const newestMonths = (run, store) => {
       if (store.local) reportLinks(run, store, store.links.filter((path) => !isLeftOut(path)));
       if (chosen < total) report.add('CRL-003', here, partText(chosen, total, more, ' of the months that were checked'));
       if (left.months + (left.limit ? 0 : left.years) + left.links > 0) {
-        const covered = months.length === 0 ? 'no month' : `the newest ${plural(months.length, 'month')}, ${months[0].folder} back to ${months.at(-1).folder}`;
+        const own = counted();
+        const covered = own.length === 0 ? 'no month' : `the newest ${plural(own.length, 'month')}, ${own[0].folder} back to ${own.at(-1).folder}`;
         const parts = [
           left.months > 0 && `${plural(left.months, 'older month')} of ${years.at(-1).folder}`,
           left.years > 0 && !left.limit && `${plural(left.years, 'older year')} whose months were not counted`,
@@ -844,9 +932,9 @@ export const checkThing = async (parent, store, thing) => {
     return collection;
   }
   const listed = files && sortFiles(run, store, files.keys());
-  const { linked, gone, opened } = await walkCatalogs(run, store, collection, listed);
-  const stems = [...(listed ? new Set([...listed.items, ...listed.data]) : linked)].sort();
-  if (stems.length === 0) report.add('CRL-009', store.label(''), listed ? 'the folder has no data file and no File Item' : 'no month Catalog links a File Item, and there is no listing');
+  const { linked, gone, opened } = await walkCatalogs(run, store, collection, listed, files);
+  const stems = takePresent(run, store, [...(listed ? new Set([...listed.items, ...listed.data]) : linked)].sort());
+  if (stems.length === 0) report.add('CRL-009', store.label(''), run.hasFuture ? ALL_FUTURE : listed ? 'the folder has no data file and no File Item' : 'no month Catalog links a File Item, and there is no listing');
   const newestStems = options.maxFiles === undefined ? stems : stems.slice(-options.maxFiles);
   let [chosen, total, more] = [newestStems.length, stems.length, 0];
   const hint = { bytes: 8192, seen: false };

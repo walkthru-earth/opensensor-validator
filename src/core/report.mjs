@@ -74,6 +74,9 @@ export class Report {
     return this.pictures.has(path) ? 'thumbnail' : 'board';
   }
 
+  // Whether files that start after the time of the run were left out, since maxFiles or maxMonths asked for the newest ones.
+  leftFuture = false;
+
   counts = { things: 0, catalogs: 0, items: 0, data_files: 0, rows: 0 };
 
   // One finding per rule and path. The first one stays, so deep mode does not repeat what header mode said.
@@ -124,7 +127,7 @@ export class Report {
       ...facts,
       result: faults ? 'fail' : complete ? 'pass' : 'incomplete',
       complete,
-      partial: PARTIAL.some((id) => this.#seen.has(id)),
+      partial: this.leftFuture || PARTIAL.some((id) => this.#seen.has(id)),
       // Every change of the caller, also of a rule with no finding, so a reader sees what the result rests on.
       severity_changes: Object.fromEntries([...this.#severities].sort(([a], [b]) => text(a, b))
         .map(([id, used]) => [id, { default: RULES.get(id).severity, used }])),
@@ -165,7 +168,8 @@ export const textOf = (report, { all = false, examples = 3 } = {}) => {
   const changes = Object.entries(report.severity_changes).map(([id, { default: old, used }]) => `${id} from ${old} to ${used}`);
   if (changes.length > 0) lines.push(`severity changed by the caller, ${changes.join(', ')}`);
   const newest = Object.hasOwn(summary.by_rule, MONTHS_ONLY) ? 'months' : 'files';
-  if (report.partial) lines.push(`PARTIAL, only the newest ${newest} were checked, so the result says nothing about the others`);
+  const isOld = PARTIAL.some((id) => Object.hasOwn(summary.by_rule, id));
+  if (report.partial) lines.push(`PARTIAL, ${isOld ? `only the newest ${newest} were checked` : 'files that start after the time of the run were not checked'}, so the result says nothing about the others`);
   lines.push(`${report.result.toUpperCase()}${report.partial ? ' of a part' : ''}, ${summary.error} errors, ${summary.warning} warnings, ${summary.info} infos`);
   return `${lines.join('\n')}\n`;
 };

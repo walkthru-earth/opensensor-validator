@@ -81,6 +81,22 @@ and, as text, `PASS of a part`. Look at `partial` before you call a store good.
 counts the others. The months of a year that was not looked into are not counted, only the year is. Nothing else is said
 about what was left out. That alone does not make a run `incomplete`.
 
+A board with a clock that runs ahead can write files that start in the future. `OST-NAM-004` names what starts more than one
+day after the time of the run. It is a warning, since PROFILE.md has no MUST on it.
+
+- The start is that of the path, so of the 15 minute window in the name. The times in the File Item and in the footer are
+  compared with that window by other rules.
+- A start of exactly one day after the time of the run is no finding.
+- A finding names the largest folder that starts after the margin, so a year, a month or a day, or else the data file.
+- The time of the run is the clock at its start, or what `--now` gives. The report has it as `now`, so the same check can be
+  made again.
+- Without `--max-files` and `--max-months` these files are checked like all others.
+- With one of the two they are not read and take no place of a present file, month or year. `partial` is then true and
+  each of them, or its folder, has a finding, also when nothing older was left out. That alone does not make a run
+  `incomplete`. A Thing that has only such files gives `OST-CRL-009`, so it is never a pass.
+- When they were left out, `OST-SER-004` and `OST-LNK-005` are not reported, since these files can explain both. A template link
+  that does not fit the newest file that was checked gives `OST-CRL-008` and not `OST-COL-008`.
+
 The report holds at most 1000 findings of one rule for each kind of document, so a host with many broken Catalogs never
 hides a fault of a board. The kinds are `host` for a Catalog, its two guides and `items.parquet`, `thumbnail` for the
 picture that a Collection names, and `board` for everything else, also the two guides of the root Catalog. `findings_left_out` says how many more there are, by
@@ -282,8 +298,9 @@ This table is the whole contract. No other file of the package can be imported b
 | --- | --- | --- |
 | `mode` | `'header'` | `'json'`, `'header'` or `'deep'` |
 | `list` | `true` | Ask a web store for a listing |
-| `maxFiles` | all | Only the newest files of each Thing. `partial` is true when that leaves a file out |
+| `maxFiles` | all | Only the newest files of each Thing. `partial` is true when that leaves a file out. Files that start more than one day after `now` are never among them |
 | `maxMonths` | all | Only the newest months of each Thing. `partial` is true when that leaves a month out. `maxFiles` then picks from these months |
+| `now` | the clock | The time of the run for `OST-NAM-004`, as UTC text such as `'2026-12-26T12:00:00Z'` |
 | `severity` | `{}` | Another severity by rule id |
 | `allowHosts` | `[]` | Hosts that a redirect may lead to |
 | `limits` | `LIMITS` | Any of the limits that `LIMITS` names, such as `totalMs`, `requestMs`, `totalBytes` and `concurrency` |
@@ -321,7 +338,7 @@ Look at `result`, `complete` and `partial` together.
 | `result` | `complete` | `partial` | What this tool knows |
 | --- | --- | --- | --- |
 | `pass` | `true` | `false` | No rule with severity error found a fault in what the mode reads |
-| `pass` | `true` | `true` | The same for the newest files or months. The data of the older ones was not checked |
+| `pass` | `true` | `true` | The same for the newest files or months. The data of the older ones, or of files that start after the time of the run, was not checked |
 | `fail` | `true` or `false` | either | At least one rule with severity error found a fault. With `complete` false there can be more |
 | `incomplete` | `false` | either | Something was not checked. No fault with severity error was found in the rest, and `summary.error` can still be above 0 |
 

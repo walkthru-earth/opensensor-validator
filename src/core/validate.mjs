@@ -4,7 +4,7 @@ import { Budget, HttpStore, LIMITS, NoListing, NotAFile, Stopped, TooLarge, Unre
 import { listThings } from './listing.mjs';
 import { Report, severitiesOf, show } from './report.mjs';
 import { MODES } from './rules.mjs';
-import { attempt, checkMarkdown, checkThing, readDocument } from './thing.mjs';
+import { attempt, checkMarkdown, checkThing, futureOf, readDocument } from './thing.mjs';
 
 export { exitCodeOf, textOf } from './report.mjs';
 export { MODES, RULES } from './rules.mjs';
@@ -29,9 +29,16 @@ const decoded = (text, decode = decodeURIComponent) => {
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 
+// A UTC time as in the report, or undefined when the text is none. A day such as 30 February becomes another one.
+const timeOf = (text) => {
+  if (typeof text !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(text)) return undefined;
+  const time = Date.parse(text);
+  return !Number.isNaN(time) && new Date(time).toISOString().startsWith(text.slice(0, 19)) ? time : undefined;
+};
+
 const checkOptions = (options) => {
   if (!isObject(options)) throw new EntryError('options is an object');
-  const { mode = 'header', list = true, maxFiles, maxMonths, allowHosts = [], limits = {}, severity, signal, fetcher, ...others } = options;
+  const { mode = 'header', list = true, maxFiles, maxMonths, now, allowHosts = [], limits = {}, severity, signal, fetcher, ...others } = options;
   // A typing error in an option must not turn a check off without a word.
   const unknown = Object.keys(others);
   if (unknown.length > 0) throw new EntryError(`${unknown.map((name) => show(name)).join(', ')} is not an option`);
@@ -42,6 +49,7 @@ const checkOptions = (options) => {
   if (!MODES.includes(mode)) throw new EntryError(`mode is one of ${MODES.join(', ')}`);
   if (maxFiles !== undefined && !(Number.isInteger(maxFiles) && maxFiles > 0)) throw new EntryError('max files is a whole number above 0');
   if (maxMonths !== undefined && !(Number.isInteger(maxMonths) && maxMonths > 0)) throw new EntryError('max months is a whole number above 0');
+  if (now !== undefined && timeOf(now) === undefined) throw new EntryError('now is a UTC time such as 2026-12-26T12:00:00Z');
   if (!isObject(limits)) throw new EntryError('limits is an object of numbers');
   for (const [name, value] of Object.entries(limits)) {
     if (!Object.hasOwn(LIMITS, name)) throw new EntryError(`${name} is not a limit`);
@@ -55,7 +63,7 @@ const checkOptions = (options) => {
   } catch (e) {
     throw new EntryError(e.message);
   }
-  return { mode, list, maxFiles, maxMonths, allowHosts, severities, signal, limits: all, concurrency: all.concurrency };
+  return { mode, list, maxFiles, maxMonths, now: timeOf(now), allowHosts, severities, signal, limits: all, concurrency: all.concurrency };
 };
 
 const checkRoot = async (run, store) => {
@@ -131,8 +139,10 @@ const checkRoot = async (run, store) => {
 const checkStore = async (store, spec, given, { target, entry, folder, origins, budget }) => {
   const report = new Report(given.severities);
   const started = Date.now();
+  // The present for the whole run, from the caller or from the clock.
+  const now = given.now ?? started;
   // places is where the Things are listed, and listed has the Things whose listing was read to the end.
-  const run = { report, spec, options: given, origins, places: [], listed: new Set(), names: new RegExp(`^${spec.canonical.FILE_NAME}\\.(?:parquet|json)$`) };
+  const run = { report, spec, options: given, origins, future: futureOf(now), places: [], listed: new Set(), names: new RegExp(`^${spec.canonical.FILE_NAME}\\.(?:parquet|json)$`) };
   try {
     const isThing = entry === 'collection.json' || (entry === undefined && THING_FOLDER.test(folder));
     const found = isThing ? false : await checkRoot(run, store);
@@ -153,6 +163,7 @@ const checkStore = async (store, spec, given, { target, entry, folder, origins, 
     target,
     mode: given.mode,
     listing: store.local || (report.counts.things > 0 && run.listed.size === report.counts.things),
+    now: new Date(now).toISOString(),
     started: new Date(started).toISOString(),
     duration_ms: Date.now() - started,
     transfer: { requests: budget.requests, bytes: budget.bytes },

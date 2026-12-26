@@ -23,6 +23,7 @@ A command and a library that check an OpenSensor store. Read [README.md](README.
 | `test/http.test.mjs` | The web side, with the store of `test/web.mjs` that stands in for fetch |
 | `test/guards.test.mjs` | Hostile documents, listings, files, folders and options |
 | `test/package.test.mjs` | The files of the npm package, its `exports`, and a run from the packed files alone |
+| `test/future.test.mjs` | The rule `OST-NAM-004` and the option `now`. A test with a date after 2026 gives `now`, so that no test needs the real clock |
 | `test/listed.test.mjs` | The field `listed` of a finding, with stores that answer 403 for a missing object |
 | `test/months.test.mjs`, `test/months.mjs` | The option `maxMonths` and the limit of the findings, on a Thing of many months in memory |
 | `test/listing.test.mjs` | The memory of a long listing, and links that are newer than the listing |

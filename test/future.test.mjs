@@ -1,0 +1,334 @@
+// The rule OST-NAM-004 and the option now. A file that starts more than one day after the time of the run is named, and with
+// maxFiles or maxMonths it takes no place of a present one.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import Ajv from 'ajv';
+import addFormats from 'ajv-formats';
+import { EntryError, RULES, textOf, validate } from '../src/index.mjs';
+import { Months, monthsBack, run } from './months.mjs';
+import { Copy, DAY, EPAPER, FILE, FIXTURE } from './store.mjs';
+import { BASE, limits, newRules, server } from './web.mjs';
+
+const ajv = new Ajv({ allErrors: true, allowUnionTypes: true });
+addFormats(ajv);
+const fits = ajv.compile(JSON.parse(readFileSync(new URL('../schema/report.schema.json', import.meta.url), 'utf8')));
+const bin = fileURLToPath(new URL('../bin/cli.mjs', import.meta.url));
+// The newest present file of these stores is of 2026-12-23.
+const NOW = '2026-12-24T12:00:00Z';
+const LISTS = [true, false];
+const PART = [{ maxFiles: 2 }, { maxMonths: 1 }, { maxMonths: 1, maxFiles: 2 }];
+const link = (rel, href) => ({ rel, href, type: rel === 'item' ? 'application/geo+json' : 'application/json', title: 'x' });
+const of = (report, rule) => report.findings.filter((f) => f.rule === `OST-${rule}`);
+const named = (report) => of(report, 'NAM-004').map((f) => f.path);
+const check = async (store, options) => {
+  const all = await run(store, { mode: 'json', now: NOW, ...options });
+  assert.ok(fits(all.report), ajv.errorsText(fits.errors));
+  return all;
+};
+const read = (asked) => [...new Set(asked.filter((path) => /\/data_\d{4}(_\d\d)?\.json$/.test(path)))].sort();
+// Puts copies of the first file of the newest month at these places, with their links.
+const add = (store, month, places) => {
+  const from = `${store.months.find((name) => name === 'year=2026/month=12')}/day=23/data_0000`;
+  for (const place of places) for (const end of ['json', 'parquet']) store.set(`${month}/${place}.${end}`, store.read(`${EPAPER}/${from}.${end}`));
+  if (store.files().includes(`${EPAPER}/${month}/catalog.json`)) store.json(`${month}/catalog.json`, (d) => { for (const place of places) d.links.push(link('item', `./${place}.json`)); });
+};
+
+test('the rule is a warning that a caller can change', async () => {
+  assert.equal(RULES.get('OST-NAM-004').severity, 'warning');
+  const store = new Months(['year=2027/month=05', 'year=2026/month=12']);
+  const { report } = await check(store, { severity: { 'OST-NAM-004': 'error' } });
+  assert.deepEqual([report.result, of(report, 'NAM-004')[0].severity, report.severity_changes['OST-NAM-004']], ['fail', 'error', { default: 'warning', used: 'error' }]);
+});
+
+for (const list of LISTS) {
+  const kind = list ? 'with a listing' : 'without a listing';
+
+  test(`one file in a future month is named and takes no place, ${kind}`, async () => {
+    const store = new Months(['year=2027/month=05', ...monthsBack('2026-12', 2)], 3);
+    const present = new Months(monthsBack('2026-12', 2), 3);
+    // Without the option the file is checked as before.
+    const full = await check(store, { list });
+    const later = await check(store, { list, now: '2028-01-01T00:00:00Z' });
+    assert.deepEqual(named(full.report), ['year=2027/']);
+    assert.match(of(full.report, 'NAM-004')[0].message, /3 files/);
+    assert.deepEqual([full.asked, full.report.counts, full.report.partial], [later.asked, later.report.counts, false]);
+    assert.deepEqual(full.report.findings.filter((f) => f.rule !== 'OST-NAM-004'), later.report.findings);
+    for (const options of PART) {
+      const { report, asked } = await check(store, { list, ...options });
+      const name = JSON.stringify(options);
+      assert.deepEqual(named(report), ['year=2027/'], name);
+      assert.deepEqual([report.partial, report.complete, report.result], [true, true, 'pass'], name);
+      assert.ok(!asked.some((path) => path.includes('year=2027')), name);
+      assert.deepEqual(read(asked), read((await check(present, { list, ...options })).asked), name);
+      assert.match(of(report, 'NAM-004')[0].message, /not (read|looked into)/);
+    }
+  });
+
+  test(`many future months and years take no place and cost no read, ${kind}`, async () => {
+    const future = ['year=2029/month=01', 'year=2028/month=07', 'year=2027/month=11', 'year=2027/month=02'];
+    const store = new Months([...future, ...monthsBack('2026-12', 3)], 2);
+    const present = new Months(monthsBack('2026-12', 3), 2);
+    for (const options of [{ maxMonths: 2 }, { maxFiles: 3 }]) {
+      const { report, asked } = await check(store, { list, ...options });
+      assert.deepEqual(named(report), ['year=2027/', 'year=2028/', 'year=2029/'], JSON.stringify(options));
+      const alone = await check(present, { list, ...options });
+      assert.equal(asked.length, alone.asked.length);
+      const rest = (r) => r.findings.filter((f) => f.rule !== 'OST-NAM-004').map((f) => [f.rule, f.path, f.message]);
+      assert.deepEqual(rest(report), rest(alone.report));
+    }
+  });
+
+  test(`future months of this year and future days of this month take no place, ${kind}`, async () => {
+    const store = new Months(['year=2026/month=12', 'year=2026/month=11', 'year=2026/month=10', 'year=2026/month=09'], 2);
+    const now = '2026-10-23T05:00:00Z';
+    add(store, 'year=2026/month=10', ['day=24/data_0445', 'day=24/data_0500', 'day=24/data_0515', 'day=24/data_0515_02', 'day=25/data_0000', 'day=26/data_0000']);
+    const want = ['year=2026/month=10/day=24/data_0515.parquet', 'year=2026/month=10/day=24/data_0515_02.parquet', 'year=2026/month=10/day=25/', 'year=2026/month=10/day=26/', 'year=2026/month=11/', 'year=2026/month=12/'];
+    assert.deepEqual(named((await check(store, { list, now })).report), want);
+    for (const options of [{ maxFiles: 2 }, { maxFiles: 2, maxMonths: 1 }]) {
+      const { report, asked } = await check(store, { list, now, ...options });
+      assert.deepEqual(named(report), want, JSON.stringify(options));
+      // The two on the edge and just before it are the newest present ones.
+      assert.deepEqual(read(asked), ['year=2026/month=10/day=24/data_0445.json', 'year=2026/month=10/day=24/data_0500.json']);
+      assert.ok(!asked.some((path) => /month=1[12]/.test(path)), asked.join(' '));
+    }
+  });
+
+  test(`a month that only has files after the margin takes no place of a month, ${kind}`, async () => {
+    // The margin ends on 2027-01-01, so the month itself is not after it.
+    const now = '2026-12-31T12:00:00Z';
+    const store = new Months(['year=2027/month=01', ...monthsBack('2026-12', 3)], 2);
+    for (const maxMonths of [1, 2]) {
+      const { report, asked } = await check(store, { list, now, maxMonths });
+      assert.deepEqual(named(report), ['year=2027/month=01/day=23/']);
+      assert.deepEqual(read(asked), monthsBack('2026-12', maxMonths).flatMap((m) => [`${m}/day=23/data_0000.json`, `${m}/day=23/data_0015.json`]).sort(), String(maxMonths));
+      assert.match(of(report, 'CRL-012')[0].message, new RegExp(`^the newest ${maxMonths} months?, year=2026/month=12 back`));
+      assert.match(of(report, 'CRL-012')[0].message, new RegExp(`Left out are ${3 - maxMonths} older month`));
+    }
+    const all = await check(store, { list, now, maxMonths: 3 });
+    assert.deepEqual([of(all.report, 'CRL-012'), all.report.partial, all.report.counts.items], [[], true, 6]);
+    // A month with no file at all counts as before.
+    const empty = new Months(monthsBack('2026-12', 2));
+    empty.remove('year=2026/month=12/day=23');
+    empty.json('year=2026/month=12/catalog.json', (d) => { d.links = d.links.filter((l) => l.rel !== 'item'); });
+    assert.equal((await check(empty, { list, maxMonths: 1 })).report.counts.items, 0);
+    // An older year was looked at and has no month, so nothing is left out.
+    const old = new Months(['year=2027/month=01']);
+    old.set('year=2025/README.md', 'x');
+    old.set('year=2025/catalog.json', old.read(`${EPAPER}/year=2027/catalog.json`).toString().replaceAll('2027', '2025'));
+    old.json('year=2025/catalog.json', (d) => { d.links = d.links.filter((l) => l.rel !== 'child'); });
+    old.json('collection.json', (d) => { d.links.push(link('child', './year=2025/catalog.json')); });
+    assert.deepEqual(of((await check(old, { list, now, maxMonths: 1 })).report, 'CRL-012'), []);
+  });
+
+  test(`a Thing with only future files is never a pass of a part, ${kind}`, async () => {
+    const store = new Months(['year=2027/month=05'], 2);
+    for (const options of PART) {
+      const { report } = await check(store, { list, ...options });
+      assert.deepEqual([report.result, report.complete, report.partial], ['incomplete', false, true]);
+      assert.match(of(report, 'CRL-009')[0].message, /after the time of the run/);
+      assert.deepEqual(named(report), ['year=2027/']);
+    }
+    // A Thing with nothing at all says so as before.
+    const none = new Months(['year=2026/month=12']);
+    none.remove('year=2026/month=12/day=23');
+    none.json('year=2026/month=12/catalog.json', (d) => { d.links = d.links.filter((l) => l.rel !== 'item'); });
+    for (const options of PART) assert.doesNotMatch(of((await check(none, { list, ...options })).report, 'CRL-009')[0].message, /time of the run/);
+  });
+}
+
+test('a file on the edge of the margin is within it', async (t) => {
+  const store = new Copy(t);
+  // data_0315 of 2026-12-23 is the newest one.
+  for (const options of [{}, { maxFiles: 1 }, { maxMonths: 1 }]) {
+    for (const [now, want] of [['2026-12-22T03:15:00Z', []], ['2026-12-22T03:15:00.001Z', []], ['2026-12-22T03:14:59.999Z', [`${FILE}.parquet`]], ['2026-12-22T03:14:59Z', [`${FILE}.parquet`]], ['2026-12-23T03:00:00Z', []]]) {
+      const report = await validate(store.root, { mode: 'json', now, ...options });
+      assert.deepEqual(named(report).filter((path) => path.startsWith(EPAPER)), want, `${now} ${JSON.stringify(options)}`);
+      assert.equal(report.now, new Date(now).toISOString());
+    }
+  }
+  const { expected, actual } = of(await validate(store.root, { mode: 'json', now: '2026-12-22T03:14:59Z' }), 'NAM-004').find((f) => f.path.startsWith(EPAPER));
+  assert.deepEqual([expected, actual], ['2026-12-23T03:14:59.000Z at the latest', '2026-12-23T03:15:00.000Z']);
+});
+
+test('a store with only present files gives the same report at any later time, in as many reads', async (t) => {
+  const store = new Copy(t);
+  const stable = ({ now, started, duration_ms, ...rest }) => rest;
+  for (const options of [{}, { maxFiles: 1 }, { maxMonths: 1 }, { maxMonths: 1, maxFiles: 1, mode: 'deep' }]) {
+    for (const list of LISTS) {
+      const reports = [];
+      for (const now of ['2026-12-23T12:00:00Z', '2036-01-01T00:00:00Z']) reports.push(stable(await validate(BASE, { ...options, now, limits: { ...limits, concurrency: 1 }, fetcher: server(store, { list }).fetcher })));
+      assert.deepEqual(reports[0], reports[1]);
+      assert.ok(!newRules(reports[0]).includes('NAM-004'));
+    }
+  }
+});
+
+test('the time is read once from the clock when no one is given', async (t) => {
+  const store = new Copy(t);
+  const { now } = Date;
+  let calls = 0;
+  const clock = t.mock.method(Date, 'now', () => { calls += 1; return calls === 1 ? Date.UTC(2026, 11, 20) : now(); });
+  const report = await validate(store.root, { mode: 'json', limits: { totalMs: 2 ** 40 } });
+  clock.mock.restore();
+  // The first call is the start of the budget, and the run takes the next one for its start and for the rule.
+  assert.equal(report.now, report.started);
+});
+
+test('now is a UTC time, and the command has it too', async () => {
+  for (const now of [null, '', 1, new Date(), 'now', '2026-12-24', '2026-12-24T12:00:00', '2026-12-24T12:00:00+01:00', '2026-02-30T00:00:00Z', '2026-13-01T00:00:00Z', '2026-12-24T24:00:00Z', '+012026-12-24T12:00:00Z']) {
+    await assert.rejects(validate(FIXTURE, { now }), EntryError, String(now));
+  }
+  for (const now of ['0001-01-01T00:00:00Z', '9999-12-31T23:59:59Z']) assert.equal((await validate(FIXTURE, { mode: 'json', now })).now.slice(0, 19), now.slice(0, 19));
+  const cli = (...args) => spawnSync(process.execPath, [bin, ...args, FIXTURE], { encoding: 'utf8' });
+  assert.equal(cli('--now', 'tomorrow').status, 2);
+  const early = cli('--now', '2026-12-01T00:00:00Z', '--mode', 'json', '--max-files', '5');
+  assert.match(early.stdout, /OST-NAM-004/);
+  assert.match(early.stdout, /PARTIAL, files that start after the time of the run were not checked/);
+  assert.doesNotMatch(cli('--now', '2026-12-24T00:00:00Z', '--mode', 'json').stdout, /NAM-004|PARTIAL/);
+});
+
+test('the report can be made again from its own time', async () => {
+  const store = new Months(['year=2027/month=05', 'year=2026/month=12']);
+  const one = await check(store, { maxFiles: 1 });
+  assert.deepEqual((await check(store, { maxFiles: 1, now: one.report.now })).report.findings, one.report.findings);
+});
+
+test('a folder gives the same as the web', async (t) => {
+  const store = new Months(['year=2028/month=02', 'year=2027/month=05', ...monthsBack('2026-12', 2)], 2);
+  add(store, 'year=2026/month=12', ['day=25/data_1200', 'day=25/data_1215', 'day=28/data_0000']);
+  const folder = mkdtempSync(join(tmpdir(), 'opensensor-future-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  for (const path of store.files()) {
+    mkdirSync(dirname(join(folder, path)), { recursive: true });
+    writeFileSync(join(folder, path), store.read(path));
+  }
+  const list = (report) => report.findings.map((f) => [f.rule, f.path, f.message]);
+  for (const options of [{}, ...PART]) {
+    const local = await validate(join(folder, EPAPER), { mode: 'json', now: NOW, ...options });
+    assert.deepEqual(list(local), list((await check(store, options)).report));
+    assert.deepEqual(named(local), ['year=2026/month=12/day=25/data_1215.parquet', 'year=2026/month=12/day=28/', 'year=2027/', 'year=2028/']);
+  }
+});
+
+test('thousands of future names cost no reads and few findings', async () => {
+  const store = new Months(monthsBack('2026-12', 2), 2);
+  const present = await check(store, { maxMonths: 1 });
+  for (let year = 2027; year < 3527; year += 1) store.set(`year=${year}/month=01/day=01/data_0000.parquet`, 'x');
+  for (const options of [{ maxMonths: 1 }, { maxFiles: 2 }]) {
+    const { report, asked } = await check(store, options);
+    assert.ok(asked.length <= present.asked.length + 8, `${asked.length} ${present.asked.length}`);
+    assert.deepEqual([report.counts.items, report.summary.by_rule['OST-NAM-004'], of(report, 'NAM-004').length], [2, 1500, 1000]);
+    assert.deepEqual(report.findings_left_out, { 'OST-NAM-004': { board: 500 } });
+    assert.equal(report.partial, true);
+  }
+  // Links with no listing, which can be dead.
+  const linked = new Months(monthsBack('2026-12', 2), 2);
+  linked.json('collection.json', (d) => { for (let year = 2027; year < 9999; year += 1) d.links.push(link('child', `./year=${year}/catalog.json`)); });
+  for (const options of [{ maxMonths: 1 }, { maxFiles: 2 }]) {
+    const { report, asked } = await check(linked, { list: false, ...options });
+    assert.ok(asked.length < 30, String(asked.length));
+    assert.deepEqual([report.counts.items, report.summary.by_rule['OST-NAM-004'], report.partial], [2, 7972, true]);
+  }
+});
+
+test('dead links to future documents stay a fault and come after the present ones', async () => {
+  for (const options of [{ maxMonths: 1 }, { maxFiles: 2 }]) {
+    const store = new Months(monthsBack('2026-12', 1), 2);
+    store.json('collection.json', (d) => { for (let year = 2027; year < 2067; year += 1) d.links.push(link('child', `./year=${year}/catalog.json`)); });
+    store.json('year=2026/month=12/catalog.json', (d) => { d.links.push(link('item', './day=22/data_0000.json'), link('item', './day=30/data_0000.json')); });
+    const { report, asked } = await check(store, options);
+    assert.equal(report.summary.by_rule['OST-LNK-001'], 42, JSON.stringify(options));
+    assert.deepEqual([report.result, named(report)], ['fail', []]);
+    const reads = asked.filter((path) => /day=(22|30)|year=20[2-6]\d\/catalog/.test(path) && !path.startsWith('year=2026/catalog'));
+    assert.equal(reads.length, 20);
+    assert.equal(reads.find((path) => path.includes('day=22')) !== undefined, true);
+  }
+});
+
+// A listing from before these objects were written.
+const hiding = (store, hidden) => {
+  const old = { files: () => store.files().filter((path) => !hidden.test(path)), read: (path) => store.read(path) };
+  const [now, before] = [server(store, { pageSize: 1000 }), server(old, { pageSize: 1000 })];
+  return { seen: now.seen, fetcher: (href, options) => (new URL(href).searchParams.has('list-type') ? before : now).fetcher(href, options) };
+};
+
+test('a future File Item that came after the listing is named too', async () => {
+  const store = new Months(monthsBack('2026-12', 1), 3);
+  add(store, 'year=2026/month=12', ['day=30/data_0000']);
+  for (const [options, items] of [[{}, 4], [{ maxFiles: 2 }, 2], [{ maxMonths: 1 }, 3]]) {
+    const { fetcher, seen } = hiding(store, /day=30/);
+    const report = await validate(`${BASE}${EPAPER}/`, { mode: 'json', now: NOW, limits, fetcher, ...options });
+    const name = JSON.stringify(options);
+    assert.deepEqual(named(report), ['year=2026/month=12/day=30/'], name);
+    assert.deepEqual([report.counts.items, report.partial], [items, items < 4], name);
+    assert.equal(seen.some(({ href }) => href.endsWith('day=30/data_0000.parquet')), items === 4, name);
+  }
+});
+
+test('a present File Item that came after the listing is checked beside a future one', async () => {
+  const store = new Months(monthsBack('2026-12', 1), 3);
+  add(store, 'year=2026/month=12', ['day=30/data_0000']);
+  for (const options of [{ maxFiles: 1 }, { maxFiles: 1, maxMonths: 1 }]) {
+    const { fetcher } = hiding(store, /data_0030/);
+    const report = await validate(`${BASE}${EPAPER}/`, { mode: 'json', now: NOW, limits, fetcher, ...options });
+    assert.equal(report.counts.items, 2, JSON.stringify(options));
+    assert.match(of(report, 'CRL-003')[0].message, /^2 of 3 files/);
+  }
+});
+
+test('a future year that is named and gets its link during the run is not said twice', async () => {
+  const store = new Months(['year=2027/month=05', 'year=2026/month=12'], 2);
+  const now = store.read(`${EPAPER}/collection.json`);
+  const old = JSON.parse(now);
+  old.links = old.links.filter((l) => !l.href?.includes('year=2027'));
+  const { fetcher } = hiding(store, /month=12\/day=23\/data_0015/);
+  let late = false;
+  const report = await validate(`${BASE}${EPAPER}/`, { mode: 'json', now: NOW, maxMonths: 1, limits, fetcher: (href, options) => {
+    if (href.endsWith('data_0015.json')) late = true;
+    return href.endsWith('/collection.json') ? new Response(late ? now : JSON.stringify(old)) : fetcher(href, options);
+  } });
+  assert.deepEqual([named(report), of(report, 'CRL-008'), report.complete], [['year=2027/'], [], true]);
+});
+
+test('a check that needs the files that were left out says nothing false', async (t) => {
+  const now = '2026-12-22T03:05:00Z';
+  // The newest file is a future one and names the template of the Collection. The present ones have an older one.
+  const store = new Copy(t);
+  for (const stem of [`${DAY}/data_0300`, `${DAY}/data_0300_02`]) store.key(stem, 'opensensor', (d) => { d.template.sha256 = 'b'.repeat(64); });
+  assert.ok(!newRules(await validate(store.root, { now })).includes('COL-008'));
+  for (const options of [{ maxFiles: 5 }, { maxMonths: 1 }]) {
+    const report = await validate(store.root, { now, ...options });
+    assert.ok(!newRules(report).includes('COL-008'), JSON.stringify(options));
+    assert.match(of(report, 'CRL-008').find((f) => f.path === `${EPAPER}/collection.json`).message, /its template was not judged/);
+    assert.equal(report.result, 'incomplete');
+    // Without a future file it is a fault.
+    assert.ok(!newRules(await validate(store.root, { now: NOW, ...options })).includes('COL-008'));
+  }
+  // The counter of a file that was left out is not missing.
+  const gap = new Copy(t);
+  const boot = 'c'.repeat(32);
+  for (const [stem, counter] of [[`${DAY}/data_0300`, 1], [`${DAY}/data_0300_02`, 3]]) {
+    gap.key(stem, 'opensensor', (d) => { d.firmware.boot_id = boot; d.file.counter = counter; });
+  }
+  assert.ok(newRules(await validate(gap.root, { now: NOW, maxFiles: 5 })).includes('SER-004'));
+  assert.ok(!newRules(await validate(gap.root, { now, maxFiles: 5 })).includes('SER-004'));
+  // The Catalogs are not stale.
+  const months = new Months(monthsBack('2026-12', 1), 2);
+  add(months, 'year=2026/month=12', ['day=30/data_0000']);
+  months.json('collection.json', (d) => { d.updated = '2026-12-30T00:14:59Z'; });
+  for (const options of [{ maxFiles: 5 }, { maxMonths: 1 }]) {
+    assert.ok(!newRules((await check(months, { list: false, ...options })).report).includes('LNK-005'));
+    assert.ok(newRules((await check(new Months(monthsBack('2026-12', 1)), { list: false, ...options })).report).every((rule) => rule === 'CRL-004'));
+  }
+});
+
+test('a link to a day that is no date is not a future one', async () => {
+  const store = new Months(monthsBack('2026-12', 1), 1);
+  store.json('year=2026/month=12/catalog.json', (d) => { d.links.push(link('item', './day=99/data_0000.json')); });
+  for (const list of LISTS) for (const options of [{}, { maxFiles: 5 }, { maxMonths: 1 }]) assert.deepEqual([named((await check(store, { list, ...options })).report)], [[]]);
+});

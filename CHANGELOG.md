@@ -4,6 +4,12 @@ What a caller sees. The pinned commit of stac-opensensor is in `spec.json`.
 
 ## Unreleased
 
+- The new rule `OST-NAM-004`, a warning. It names each data file, or the day, month or year folder, that starts more than one
+  day after the time of the run.
+- With `maxFiles` or `maxMonths` such files are no longer read and take no place of the present ones. `partial` is then true,
+  also with no `OST-CRL-003` and no `OST-CRL-012`. A Thing that has only such files gives `OST-CRL-009` and `incomplete`.
+- The new option `now`, and `--now` for the command, gives the time of the run. The default is the clock.
+- The report has the new member `now`. A copy of `report.schema.json` needs an update.
 - A finding can have the new member `listed`, which is only ever `false`. A full listing of the Thing then does not have the
   file that the finding is about. `OST-CRL-001` has it for a File Item that a month Catalog links, for the data file of
   such an Item and for the File Item of a listed data file. The `OST-CRL-008` that names the first of the linked

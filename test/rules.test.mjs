@@ -203,6 +203,12 @@ test('--max-files checks the newest files and says so', async (t) => {
   seen.add('CRL-003');
 });
 
+test('a file that starts after the time of the run is named', async () => {
+  const report = await validate(FIXTURE, { mode: 'json', now: '2026-12-01T00:00:00Z' });
+  assert.deepEqual([newRules(report), report.result], [['NAM-004'], 'pass']);
+  seen.add('NAM-004');
+});
+
 test('--max-months checks the newest months and says so', async (t) => {
   const store = new Copy(t);
   const old = `${EPAPER}/year=2026/month=11/day=23`;
