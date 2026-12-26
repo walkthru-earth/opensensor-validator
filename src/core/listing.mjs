@@ -52,10 +52,16 @@ export const parsePage = (xml) => {
 // A Thing has one folder for each year and a year has 12. So one level of them never needs many pages.
 const LEVEL_PAGES = 10;
 
-// Lists one prefix of a bucket, at most so many pages. keep gives what those hold and says that it is cut. access is what accessOf of the spec gives, bucketUrl ends without a slash.
-const list = async (store, bucketUrl, prefix, delimiter, most = Infinity, keep = false) => {
+// The names below prefix, without the part that is root. An engine can keep the whole page for each name that was cut out
+// of it, so the names are copied. A page can hold 2 MB and one name.
+const namesOf = (found, prefix, root) => JSON.parse(JSON.stringify(found.filter((name) => name.startsWith(prefix)).map((name) => name.slice(root.length))));
+
+// Lists one prefix of a bucket, at most so many pages. keep gives what those hold and says that it is cut. bucketUrl ends
+// without a slash, and the names are given from root on.
+const list = async (store, bucketUrl, prefix, root, delimiter, most = Infinity, keep = false) => {
   const objects = [];
   const folders = [];
+  let names = 0;
   let token;
   for (let page = 0; ; page += 1) {
     if (page >= most && keep) return { objects, folders, cut: true };
@@ -77,9 +83,10 @@ const list = async (store, bucketUrl, prefix, delimiter, most = Infinity, keep =
       throw new Unread('a page of the listing is gone');
     }
     const found = parsePage(new TextDecoder().decode(answer.bytes));
-    objects.push(...found.objects);
-    folders.push(...found.folders);
-    if (objects.length + folders.length > store.budget.limits.listNames) throw new TooLarge(`the listing has more than ${store.budget.limits.listNames} names`);
+    objects.push(...namesOf(found.objects.map(({ key }) => key), prefix, root));
+    folders.push(...namesOf(found.folders, prefix, root));
+    names += found.objects.length + found.folders.length;
+    if (names > store.budget.limits.listNames) throw new TooLarge(`the listing has more than ${store.budget.limits.listNames} names`);
     if (found.next === undefined) return { objects, folders };
     if (found.next === token) throw new Unread('the listing does not advance');
     token = found.next;
@@ -103,27 +110,25 @@ export const listingOf = (store, collection, spec) => {
   return { bucketUrl: access.https.slice(0, -(access.folder.length + 2)), folder: `${access.folder}/` };
 };
 
-// Every object of the Thing folder, as path to size.
+// Every object of the Thing folder.
 export const listThing = async (store, { bucketUrl, folder }) => {
-  const { objects } = await list(store, bucketUrl, folder, false);
-  return new Map(objects.filter(({ key }) => key.startsWith(folder) && key !== folder).map(({ key, size }) => [key.slice(folder.length), size]));
+  const { objects } = await list(store, bucketUrl, folder, folder, false);
+  return new Set(objects.filter((path) => path !== ''));
 };
 
 // One folder of a Thing, for a run of the newest months. path is '' or a year or month folder with a slash at its end.
 // The Thing was listed before its years and months, so a refusal or an empty answer for one of these is not a true one.
 const listPart = async (store, { bucketUrl, folder }, path, oneLevel, ...most) => {
-  const start = folder + path;
   let found;
   try {
-    found = await list(store, bucketUrl, start, oneLevel, ...most);
+    found = await list(store, bucketUrl, folder + path, folder, oneLevel, ...most);
   } catch (e) {
     if (e instanceof NoListing && path !== '') throw new Unread(`the store lists the Thing and not ${path}, ${e.message}`);
     throw e;
   }
-  const keys = found.objects.map(({ key }) => key).filter((key) => key.startsWith(start));
-  const folders = [...new Set(found.folders)].filter((name) => name.startsWith(start) && name !== start);
-  if (keys.length + folders.length === 0) throw new Unread(`the listing has nothing in ${path || 'the Thing'}`);
-  return { files: keys.filter((key) => key !== start).map((key) => key.slice(folder.length)), folders: folders.map((name) => name.slice(folder.length)), cut: found.cut === true };
+  const folders = [...new Set(found.folders)].filter((name) => name !== path);
+  if (found.objects.length + folders.length === 0) throw new Unread(`the listing has nothing in ${path || 'the Thing'}`);
+  return { files: found.objects.filter((name) => name !== path), folders, cut: found.cut === true };
 };
 
 // The files and the folders that are directly in a folder of a Thing. A folder keeps no slash at its end.
@@ -142,6 +147,6 @@ export const listOther = (store, place, path) => listPart(store, place, path, fa
 // The thing= folders beside this Thing.
 export const listThings = async (store, { bucketUrl, folder }) => {
   const parent = folder.replace(/[^/]+\/$/, '');
-  const { folders } = await list(store, bucketUrl, parent, true);
-  return folders.filter((name) => name.startsWith(`${parent}thing=`)).map((name) => name.slice(parent.length, -1));
+  const { folders } = await list(store, bucketUrl, parent, parent, true);
+  return folders.filter((name) => name.startsWith('thing=')).map((name) => name.slice(0, -1));
 };
