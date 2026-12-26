@@ -16,3 +16,8 @@ is filled up with values nobody needs. This is the command.
 ```sql
 copy (select (range % 9)::int x from range(90)) to 'duckdb-padded.parquet' (format parquet, compression lz4_raw)
 ```
+
+`report-v0.1.0.json` is not of a board either. It holds the reports that the code of v0.1.0 gave on 2026-12-26 for the runs
+of `test/before.mjs`, one line for each run. A test compares them with the reports of the code here, so a change that a
+caller without a new option would see does not go unnoticed. To write it, run `reportsOf` with the `validate` of the older
+code and the helpers of this folder. Write it again only for a change of the report that is meant.
