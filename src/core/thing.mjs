@@ -281,6 +281,23 @@ const sortFiles = ({ report, names }, store, paths) => {
   return { items, data, undated };
 };
 
+// A folder of the future that holds only what the host writes, such as the Catalog that is left after an owner removed the
+// files with a wrong date. It is no part that a run leaves out, so its Catalogs are checked like those of a plain run. At
+// most so many of each Thing are, and at most so many folders are asked for when a listing of levels gives only their names.
+// All others are reported as folders of the future.
+const LEFTOVER_CATALOGS = 20;
+const LEFTOVER_LISTS = 10;
+// Whether paths, which are all that a full listing has in one folder of the future, are such a leftover. A file with a wrong
+// name is no data file here, and the caller reports it with sortFiles as for any other folder.
+const takeLeftover = (run, store, paths) => {
+  const { items, data } = sortFiles({ report: { add: () => {} }, names: run.names }, store, paths);
+  if (items.size + data.size > 0) return false;
+  const catalogs = paths.filter((path) => HOST_FILE.test(path) && path.endsWith('/catalog.json')).length;
+  if (!store.local && run.leftovers + catalogs > LEFTOVER_CATALOGS) return false;
+  run.leftovers += catalogs;
+  return true;
+};
+
 // Reads the Catalog of a year or month folder. isLinked is undefined when the parent could not be read, and then nothing
 // is said about its link. hasItems says that the listing has File Items in the folder. isUnlisted is that of unlistedCatalog.
 const openCatalog = async (run, store, folder, isLinked, hasItems, isUnlisted) => {
@@ -320,8 +337,8 @@ const compareLinks = ({ report, newer }, store, month, mine, { items, undated },
 };
 
 // Walks the year and month Catalogs. Returns the stems the month Catalogs link, and in gone what the listing does not have.
-// With maxFiles a folder of the future is not opened. files has every name of the listing, and linkedBefore the years that
-// the Collection linked before it.
+// With maxFiles a folder of the future is not opened, unless it is a leftover. files has every name of the listing, and
+// linkedBefore the years that the Collection linked before it.
 const walkCatalogs = async (run, store, collection, listed, files, linkedBefore) => {
   const linked = new Set();
   const gone = [];
@@ -336,15 +353,20 @@ const walkCatalogs = async (run, store, collection, listed, files, linkedBefore)
     return doc;
   };
 
-  let folders;
+  // The listed paths of each folder of the future, sorted once.
+  let ahead;
   const isSkipped = (folder) => {
-    if (!isPart(run.options) || futureAt(run, folder) === undefined) return false;
-    folders ??= files && new Set([...files.keys()].flatMap((path) => [path.split('/', 1)[0], path.split('/', 2).join('/')]));
-    if (folders && !folders.has(folder)) {
+    const top = isPart(run.options) ? futureAt(run, folder) : undefined;
+    if (top === undefined) return false;
+    ahead ??= files && Map.groupBy([...files.keys()].filter((path) => /^year=\d{4}\//.test(path)), (path) => futureAt(run, path));
+    // A month below a year of the future is only seen when that year is a leftover.
+    if (!ahead || (folder === top && ahead.has(top) && !takeLeftover(run, store, ahead.get(top)))) leaveFolder(run, store, folder, !ahead);
+    else if (files.has(`${folder}/catalog.json`)) return false;
+    else {
       const [year, month] = folder.split('/');
       const isLater = month === undefined ? !linkedBefore.has(year) : !files.has(`${year}/catalog.json`);
       gone.push({ path: `${folder}/catalog.json`, kind: 'catalog', message: 'its parent links it and it is not in the store', isLater });
-    } else leaveFolder(run, store, folder, !folders);
+    }
     return true;
   };
 
@@ -694,8 +716,11 @@ const newestMonths = (run, store) => {
   const left = { months: 0, years: 0, links: 0 };
   // The years that the Collection linked before anything was listed. A later link can be newer than its Catalog.
   const linkedBefore = linkedYears(run.collection);
-  // The listed years that start after the margin. Nothing looks into them.
+  // The listed years that start after the margin. No data file is looked for in them.
   const later = new Set();
+  // Those of them that are leftovers, in the form of years. They take no place of a year or a month.
+  const leftovers = [];
+  let lists = 0;
   // The newest Collection that was read. Only the extent, the template and the links to years are taken from it.
   let latest;
   let view;
@@ -708,12 +733,45 @@ const newestMonths = (run, store) => {
     if (known.of !== run.collection || !known.years) known = { of: run.collection, years: linkedYears(run.collection) };
     return known.years;
   };
-  // Reports the folders that start after the margin and gives the others.
-  const presentOf = (folders, isLinked) => folders.filter((folder) => {
-    if (futureAt(run, folder) === undefined) return true;
-    leaveFolder(run, store, folder, isLinked);
-    return false;
-  });
+  // Keeps a leftover with the names that the listing has in it, for checkHost. year is that of a month, and undefined for a
+  // folder that is a year itself.
+  const keepLeftover = (folder, paths, year) => {
+    // This reports the names that are out of place. No Item and no data file is among them.
+    const listed = sortFiles(run, store, paths);
+    const has = (name) => paths.includes(`${name}/catalog.json`);
+    const monthOf = (name, of) => ({ folder: name, year: of, listed, hasCatalog: has(name), isLeftover: true });
+    if (year) {
+      year.months.push(monthOf(folder, year));
+      return;
+    }
+    const names = new Set(paths.filter((path) => path.split('/').length > 2).map((path) => path.split('/', 2).join('/')));
+    const own = { folder, names, hasCatalog: has(folder) };
+    own.months = newestFirst(names, MONTH_FOLDER).map((name) => monthOf(name, own));
+    leftovers.push(own);
+  };
+  // Reports the folders that start after the margin and gives the others. A listing of one level has only the names of
+  // folders, so the first ones are listed to find the leftovers. A folder whose listing fails or is cut is reported, since
+  // nobody knows what it holds. After a failure no other one is asked for, and the present folders are still listed.
+  const presentOf = async (folders, isLinked, year) => {
+    const isFuture = (folder) => futureAt(run, folder) !== undefined;
+    const open = new Set(folders.filter(isFuture));
+    try {
+      for (const folder of isLinked ? [] : [...open].reverse()) {
+        if (!store.local && lists >= LEFTOVER_LISTS) break;
+        lists += 1;
+        const { files, cut } = await view.other(`${folder}/`);
+        if (cut || !takeLeftover(run, store, files)) continue;
+        open.delete(folder);
+        keepLeftover(folder, files, year);
+      }
+    } catch (e) {
+      if (e instanceof Stopped || options.signal?.aborted) throw e;
+      lists = LEFTOVER_LISTS;
+    } finally {
+      for (const folder of open) leaveFolder(run, store, folder, isLinked);
+    }
+    return folders.filter((folder) => !isFuture(folder));
+  };
   // A month that has only files of the future does not count as one. Only the month in which the margin ends can be that.
   const counted = () => months.filter(({ isFuture }) => !isFuture);
   // Asks the listing for one part. After one failure the Catalogs lead on, and nothing asks it again.
@@ -771,7 +829,7 @@ const newestMonths = (run, store) => {
       top = new Set(found.files);
     }
     const all = newestFirst(found ? found.folders : yearLinks(), YEAR_FOLDER);
-    const folders = presentOf(all, !found);
+    const folders = await presentOf(all, !found);
     for (const folder of all.slice(0, all.length - folders.length)) later.add(folder);
     let empty = 0;
     for (const [i, folder] of folders.entries()) {
@@ -783,7 +841,7 @@ const newestMonths = (run, store) => {
         year.names = new Set(level.folders);
         year.hasCatalog = level.files.includes(`${folder}/catalog.json`);
       } else await openYear(year);
-      const inYear = presentOf(newestFirst(level ? level.folders : year.linked, MONTH_FOLDER), !level);
+      const inYear = await presentOf(newestFirst(level ? level.folders : year.linked, MONTH_FOLDER), !level, year);
       if (inYear.length === 0) empty += 1;
       for (const [j, name] of inYear.entries()) {
         const month = { folder: name, year };
@@ -825,7 +883,7 @@ const newestMonths = (run, store) => {
   // What only the host writes, the Catalogs first and then the guides. checkLate gets what the listing does not have.
   const checkHost = async (checkLate) => {
     if (top) addGone(new Set([...yearLinks(), ...linkedYears(latest)]), new Set([...later, ...years.map(({ folder }) => folder)]));
-    for (const year of years) {
+    for (const year of [...years, ...leftovers]) {
       if (yearLinks().has(year.folder) || year.months.some((m) => m.listed?.items.size > 0)) await openYear(year);
       if (year.names && year.doc) {
         const linked = linkedMonths(year.doc, year.folder);
@@ -834,6 +892,8 @@ const newestMonths = (run, store) => {
         for (const name of linked) if (year.names.has(name) && !MONTH_FOLDER.test(name)) left.links += 1;
       }
       for (const month of year.months) {
+        // As without maxMonths, only a link leads to a Catalog in a folder with no File Item.
+        if (month.isLeftover && !year.doc) continue;
         await openMonth(month);
         if (month.doc && month.listed) compareLinks(run, store, month.folder, month.mine, month.listed, month.listed.items, gone, month.hasCatalog);
       }
@@ -949,7 +1009,7 @@ export const checkThing = async (parent, store, thing) => {
   const label = store.label('collection.json');
   let collection = await readDocument(parent, store, 'collection.json', 'collection');
   if (collection === null) report.add('LNK-001', label, 'the Thing has no Collection');
-  const run = { ...parent, thing: thing ?? collection?.id, collection: collection ?? undefined, laterLinks: [], goneReads: 0, newer: new Set() };
+  const run = { ...parent, thing: thing ?? collection?.id, collection: collection ?? undefined, laterLinks: [], goneReads: 0, leftovers: 0, newer: new Set() };
   // Before the listing, which can already have a finding about it.
   if (pictureOf(collection)) report.pictures.add(store.label(pictureOf(collection)));
   const newest = options.maxMonths === undefined ? undefined : newestMonths(run, store);
