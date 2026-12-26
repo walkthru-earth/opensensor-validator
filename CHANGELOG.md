@@ -21,9 +21,14 @@ The commit of stac-opensensor, the exports and the needed Node version are those
 - The option `now`, and `--now` for the command, gives the time of the run. The default is the clock. The report has it as
   `now`, so the same check can be made again.
 - A finding can have `listed`, which is only ever `false`. A full listing of the Thing then does not have the file that the
-  finding is about. `OST-CRL-001` has it for a File Item that a month Catalog links, for the data file of such an Item and
-  for the File Item of a listed data file. The `OST-CRL-008` that names the first of the linked documents that were not
-  read has it too. It changes neither a severity nor a count nor the result.
+  finding is about. The field is no proof that the file is missing. It changes neither a severity nor a count nor the
+  result.
+  - `OST-CRL-001` has it for a File Item that a month Catalog links, for the data file of such an Item, for the File Item of
+    a listed data file and for a year or month Catalog that its parent links.
+  - `OST-CRL-008` has it when it names the first of the linked documents that were not read, also when that is a Catalog. It
+    has it too when it says that nothing below a Catalog was checked, if that Catalog has `OST-CRL-001` with the field.
+  - A Catalog or a File Item whose link is known to be newer than the listing does not have it. That is so for a File Item
+    that only a month Catalog newer than the listing links, and for its data file.
 
 ### Files that start after the time of the run
 
