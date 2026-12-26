@@ -94,6 +94,16 @@ day after the time of the run. It is a warning, since PROFILE.md has no MUST on 
 - With one of the two they are not read and take no place of a present file, month or year. `partial` is then true and
   each of them, or its folder, has a finding, also when nothing older was left out. That alone does not make a run
   `incomplete`. A Thing that has only such files gives `OST-CRL-009`, so it is never a pass.
+- A folder of the future that holds no data file and no File Item does not count when a listing shows that. An example is the
+  Catalog that is left after an owner removed the files with a wrong date. It has no `OST-NAM-004` and does not make
+  `partial` true. Its Catalogs and names are checked like those of a run without the two options, and it takes no place of a
+  present month.
+- With `--max-months` the listing gives only the names of folders. So at most 10 folders of the future are listed for each
+  Thing, with one page each. A folder keeps `OST-NAM-004` when it is not among these, when its listing fails and when it has
+  more than one page.
+- On the web at most 20 Catalogs of such folders are checked for each Thing, with either option. A folder whose Catalogs
+  would go over that keeps `OST-NAM-004`. So the finding on a folder is no proof that it holds a data file. A local folder has
+  neither of the two limits.
 - Without a listing only a link can name them, and the text of the finding says so. The tool then asks whether the linked
   documents are there and checks nothing in them. A dead one is `OST-LNK-001`. It asks after all present files, the oldest
   link first, for at most 20 of each Thing together with the late reads below. A dead link beyond these has only

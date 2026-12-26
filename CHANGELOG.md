@@ -4,11 +4,24 @@ What a caller sees. The pinned commit of stac-opensensor is in `spec.json`.
 
 ## Unreleased
 
+### The limit of the findings
+
 - **A Thing with very many findings no longer hides the others.** The report still holds the first 1000 findings of one rule
   for each kind of document. Above that it now also holds the first finding of each Thing, at most 1000 more for each rule and
   kind. So one rule can have up to 2000 findings of one kind.
 - `findings_left_out` is the number of findings that are not in the list. It is no longer the total less 1000. The shape of
   the report, the counts in `summary` and the result are as before.
+
+### Results that can differ for the same store
+
+- With a listing and `maxFiles` or `maxMonths`, a year or month folder of the future that holds no data file and no File Item
+  no longer gives `OST-NAM-004`, and it no longer makes `partial` true. An example is the Catalog that is left after an owner
+  removed the files with a wrong date. Its Catalogs and names are now checked as without the two options, so a fault in them
+  is seen. Without a listing nothing changes.
+- `OST-SER-004` and `OST-COL-008` are judged as usual when such folders are all that is after the time of the run.
+- With `maxMonths` this costs at most 10 listing requests for each Thing, one for each folder of the future. At most 20
+  Catalogs of such folders are checked for each Thing on the web. A folder that is over a limit, whose listing fails or that
+  has more than one page of files keeps `OST-NAM-004`.
 
 ## v0.3.0
 
