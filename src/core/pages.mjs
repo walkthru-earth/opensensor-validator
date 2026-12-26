@@ -188,6 +188,19 @@ const checkLeaves = (metadata, limits) => {
   return leaves;
 };
 
+// The CRC-32 of a page as the format has it, over the bytes in the file and so before they are unpacked. A page header holds
+// it as a signed number.
+const CRC = Int32Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let i = 0; i < 8; i += 1) c = c & 1 ? (c >>> 1) ^ 0xedb88320 : c >>> 1;
+  return c;
+});
+const crcOf = (bytes) => {
+  let crc = -1;
+  for (let i = 0; i < bytes.length; i += 1) crc = CRC[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+  return ~crc;
+};
+
 // Every page of a file. It unpacks each one within the limit and throws when a page is not what its header says.
 // tick throws when the time of the run is over, since nothing else can stop work that does not wait.
 export const checkPages = (bytes, metadata, limits, tick = () => {}) => {
@@ -228,6 +241,8 @@ export const checkPages = (bytes, metadata, limits, tick = () => {}) => {
         at += head + packedSize;
         spend(head + size + packedSize);
         if (size > limits.pageBytes) throw new TooLarge(`it has a page of ${size} bytes, the limit is ${limits.pageBytes}`);
+        // Most writers set none. pyarrow sets it when it is asked to, and then it is right.
+        if (page.crc !== undefined && page.crc !== crcOf(packed)) broken(`a page of column ${leaf.name} does not have its CRC`);
         if (!Object.hasOwn(HEADERS, page.type)) broken(`a page of column ${leaf.name} has an unknown type`);
         if (ALL_HEADERS.some((name) => (page[name] !== undefined) !== (name === HEADERS[page.type]))) broken(`a page of column ${leaf.name} does not have the one header of its type`);
         const facts = page[HEADERS[page.type]];
@@ -282,6 +297,9 @@ export const checkPages = (bytes, metadata, limits, tick = () => {}) => {
         else throw new TooLarge(`the tool does not read the encoding ${facts.encoding}`);
       }
       if (values !== Number(group.num_rows)) broken(`column ${leaf.name} holds ${values} values in a row group of ${group.num_rows} rows`);
+      // The list of encodings is not compared, since DuckDB and fastparquet leave out that of the levels, and DuckDB
+      // that of the dictionary page too.
+      if (Number(chunk.num_values) !== values) broken(`the footer says that column ${leaf.name} holds ${chunk.num_values} values, its pages hold ${values}`);
     });
   }
 };

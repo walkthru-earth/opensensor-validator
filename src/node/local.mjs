@@ -100,8 +100,9 @@ export class LocalStore {
   }
 
   async things() {
-    const entries = (await this.#entries(this.folder)).filter((e) => e.name.startsWith('thing='));
-    this.links.push(...entries.filter((e) => e.isSymbolicLink()).map((e) => e.name));
-    return entries.filter((e) => e.isDirectory()).map((e) => e.name);
+    const entries = await this.#entries(this.folder);
+    // Each link of this folder, also one that is no Thing, as list does below it.
+    for (const entry of entries) if (entry.isSymbolicLink()) this.links.push(entry.name);
+    return entries.filter((e) => e.name.startsWith('thing=') && e.isDirectory()).map((e) => e.name);
   }
 }

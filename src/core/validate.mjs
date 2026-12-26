@@ -18,6 +18,15 @@ const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const THING_URL = new RegExp(`/thing=(${UUID})/collection\\.json$`);
 const THING_FOLDER = new RegExp(`^thing=(${UUID})$`);
 
+// The text of an address without its escapes, or undefined when they are not UTF-8.
+const decoded = (text, decode = decodeURIComponent) => {
+  try {
+    return decode(text);
+  } catch {
+    return undefined;
+  }
+};
+
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const checkOptions = (options) => {
@@ -94,7 +103,8 @@ const checkRoot = async (run, store) => {
   let present = local;
   if (!store.local && run.places.length > 0 && store.child(run.places[0].folder.split('/').at(-2)).base.startsWith(store.base)) {
     const [place] = run.places;
-    const listsRoot = `${place.bucketUrl}/${place.folder}`.startsWith(decodeURI(store.base));
+    const here = decoded(store.base, decodeURI);
+    const listsRoot = here !== undefined && `${place.bucketUrl}/${place.folder}`.startsWith(here);
     if (listsRoot) present = await attempt(run, store.label(''), undefined, () => listThings(store, place)) ?? [];
   }
   for (const folder of present.filter((name) => !linked.has(name)).sort()) {
@@ -161,15 +171,13 @@ export const validateUrl = async (target, spec, options = {}) => {
   const url = new URL(target);
   if (url.search || url.hash) throw new EntryError('the URL has a query or a fragment');
   const [base, entry] = split(url.href);
-  try {
-    decodeURIComponent(base);
-  } catch {
-    throw new EntryError(`${target} has a percent sign that is not an escape`);
-  }
+  // The folders above it are never decoded, so any escape in them is fine.
+  const folder = decoded(base.split('/').at(-2));
+  if (folder === undefined) throw new EntryError(`the last folder of ${target} has a percent escape that is not UTF-8 text`);
   const budget = new Budget(given.limits, given.signal);
   const origins = new Set([url.origin, ...given.allowHosts.map((host) => `https://${host}`)]);
   const store = new HttpStore(base, { budget, origins, ...(options.fetcher ? { fetcher: options.fetcher } : {}) });
-  return checkStore(store, spec, given, { target, entry, origins, budget, folder: decodeURIComponent(base.split('/').at(-2)) });
+  return checkStore(store, spec, given, { target, entry, origins, budget, folder });
 };
 
 // Checks a store that the caller opened, such as a local folder. open takes the budget and returns the store.

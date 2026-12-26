@@ -45,10 +45,10 @@ test('exit code 2 for a wrong call and an incomplete run', () => {
 const wrongCalls = {
   'no target': [undefined],
   'a target that is null': [null],
-  'an empty target': [''],
   'a target that is not text': [{}],
   'a folder name that no system takes': ['a\0b'],
-  'an address with a broken escape': ['https://example.org/%zz/store/'],
+  'an address whose folder has a broken escape': ['https://example.org/%zz/'],
+  'an address whose folder has an escape that is not UTF-8': ['https://example.org/%FF/catalog.json'],
   'options that are null': [FIXTURE, null],
   'options that are a list': [FIXTURE, []],
   'limits that are null': [FIXTURE, { limits: null }],
@@ -57,6 +57,35 @@ const wrongCalls = {
 for (const [name, args] of Object.entries(wrongCalls)) {
   test(`a wrong call throws EntryError, ${name}`, () => assert.rejects(validate(...args), EntryError));
 }
+
+test('a folder name that cannot be decoded is named as the reason', async () => {
+  for (const name of ['%zz', '%FF']) await assert.rejects(validate(`https://example.org/${name}/`), /the last folder of .* has a percent escape that is not UTF-8 text/);
+});
+
+test('an empty target is refused, also when the current folder is a store', () => {
+  const run = (target) => spawnSync(process.execPath, [join(root, 'bin/cli.mjs'), target], { encoding: 'utf8', cwd: FIXTURE });
+  assert.equal(run('.').status, 0);
+  const empty = run('');
+  assert.equal(empty.status, 2);
+  assert.match(empty.stderr, /^the target is a folder or an https URL, as text$/m);
+});
+
+test('the JSON of the report is built once, and only when it is asked for', (t) => {
+  // Writes a line for each time that a report becomes text.
+  const watch = `data:text/javascript,${encodeURIComponent(`
+    const { stringify } = JSON;
+    JSON.stringify = (value, ...rest) => {
+      if (value?.findings) process.stderr.write('built\\n');
+      return stringify(value, ...rest);
+    };
+  `)}`;
+  const output = join(new Copy(t).root, 'report.json');
+  for (const [args, times] of [[[], 0], [['--all'], 0], [['--json'], 1], [['--output', output], 1], [['--json', '--output', output], 1]]) {
+    const run = spawnSync(process.execPath, ['--import', watch, join(root, 'bin/cli.mjs'), ...args, FIXTURE], { encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stderr, 'built\n'.repeat(times), args.join(' '));
+  }
+});
 
 test('a caller can lower a rule, and the report and the text say so', (t) => {
   const store = new Copy(t);
