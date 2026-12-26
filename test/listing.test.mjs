@@ -91,7 +91,8 @@ test('the read before a missing document can fail, and then nobody knows', async
   for (const maxMonths of [undefined, 1]) {
     const special = (url) => (url.pathname.endsWith('data_0315.json') ? new Response('', { status: 503 }) : undefined);
     const report = await validate(BASE, { maxMonths, limits, fetcher: server(store, { special }).fetcher });
-    assert.deepEqual([newRules(report), report.result], [['CRL-001'], 'incomplete']);
+    // The second one is about its data file.
+    assert.deepEqual([newRules(report), report.result], [['CRL-001', 'CRL-008'], 'incomplete']);
     const gone = await validate(BASE, { maxMonths, limits, fetcher: server(store).fetcher });
     assert.deepEqual([newRules(gone), gone.result], [['LNK-001'], 'fail']);
   }
@@ -247,14 +248,29 @@ test('every name of a page counts for the limit of names', async () => {
   await assert.rejects(listThing(store, { bucketUrl: 'https://example.org/b', folder: 'a/' }), /more than 40 names/);
 });
 
-test('a late File Item that cannot be read says nothing about its data file', async (t) => {
+test('a late File Item that cannot be used and has no data file makes the run incomplete', async (t) => {
   const alone = new Copy(t);
   alone.remove(`${FILE}.parquet`);
   for (const maxMonths of [undefined, 1]) {
     for (const mode of ['json', 'header']) {
       const { fetcher } = hiding(alone, /data_0315/);
       const busy = await validate(BASE, { mode, maxMonths, limits: { ...limits, tries: 1 }, fetcher: (href, options) => (href.endsWith('data_0315.json') ? new Response('', { status: 503 }) : fetcher(href, options)) });
-      assert.deepEqual([newRules(busy), busy.result], [['CRL-001'], 'incomplete'], `${mode} ${maxMonths}`);
+      // Nobody knows whether there is such an Item, so the missing file is no fault.
+      assert.deepEqual([newRules(busy), busy.result], [['CRL-001', 'CRL-008'], 'incomplete'], `${mode} ${maxMonths}`);
+    }
+  }
+  // One that is broken is a fault, and its data file was not found.
+  alone.write(`${FILE}.json`, '{');
+  const whole = new Copy(t);
+  whole.write(`${FILE}.json`, '{');
+  for (const maxMonths of [undefined, 1]) {
+    for (const mode of ['json', 'header', 'deep']) {
+      const broken = await check(alone, /data_0315/, { mode, maxMonths });
+      assert.deepEqual([newRules(broken), broken.result, broken.complete], [['CRL-008', 'DOC-001'], 'fail', false], `${mode} ${maxMonths}`);
+      assert.equal(broken.findings.find((f) => f.rule === 'OST-CRL-008').path, `${FILE}.parquet`);
+      // With its data file there is nothing that was not found.
+      const found = await check(whole, /data_0315/, { mode, maxMonths });
+      assert.deepEqual([newRules(found), found.result, found.complete], [['DOC-001'], 'fail', true], `${mode} ${maxMonths}`);
     }
   }
 });
@@ -351,5 +367,51 @@ test('a Collection that is newer than the late File Item is the one for its exte
         assert.deepEqual([newRules(report), report.result], [rules, rules.length === 0 ? 'pass' : 'incomplete'], `${mode} ${maxMonths} ${rules}`);
       }
     }
+  }
+});
+
+test('the template of a late file is compared with both Collections that were read', async (t) => {
+  const store = new Copy(t);
+  const path = `${DAY.split('/')[0]}/collection.json`;
+  const link008 = (digest) => {
+    const doc = JSON.parse(store.read(path));
+    doc.links.find((l) => l.title === 'Board template')['file:checksum'] = `1220${digest}`;
+    return JSON.stringify(doc);
+  };
+  const [old, now, other] = [store.read(path).toString(), link008('b'.repeat(64)), link008('c'.repeat(64))];
+  store.key(FILE, 'opensensor', (d) => { d.template.sha256 = 'b'.repeat(64); });
+  for (const hidden of [/data_0315/, /data_0315\.json/]) {
+    for (const maxMonths of [undefined, 1]) {
+      // before is the Collection until the late Item was read, and after is the one from then on.
+      const rules = async (before, after) => {
+        const { fetcher } = hiding(store, hidden);
+        let late = false;
+        const report = await validate(BASE, { maxMonths, limits, fetcher: (href, options) => {
+          if (href.endsWith('data_0315.json')) late = true;
+          return href.endsWith(path) ? new Response(late ? after : before) : fetcher(href, options);
+        } });
+        return [report.result, newRules(report).includes('COL-008'), report.findings.find((f) => f.rule === 'OST-COL-008')?.actual];
+      };
+      const name = `${hidden} ${maxMonths}`;
+      // The board changed its template during the run.
+      assert.deepEqual(await rules(old, now), ['pass', false, undefined], name);
+      // The Collection is ahead of the files that were seen.
+      assert.deepEqual(await rules(now, other), ['pass', false, undefined], name);
+      // Neither one has the template of the newest file.
+      assert.deepEqual(await rules(old, old), ['fail', true, JSON.parse(old).links.find((l) => l.title === 'Board template')['file:checksum'].slice(4)], name);
+      assert.deepEqual(await rules(old, other), ['fail', true, 'c'.repeat(64)], name);
+    }
+  }
+});
+
+test('the text about a part of the files says which ones when some came late', async () => {
+  const store = new Months(monthsBack('2026-12', 1), 60);
+  const stems = store.files().filter((path) => /data_.*json$/.test(path)).sort();
+  // 20 of the files are not in the listing, and 15 files between these and the oldest listed ones are left out.
+  const hidden = new RegExp(stems.slice(40).map((path) => path.slice(path.indexOf('/day=') + 1, -5).replace('.', '\\.')).join('|'));
+  for (const maxMonths of [undefined, 1]) {
+    const report = await validate(`${BASE}${EPAPER}/`, { mode: 'json', maxFiles: 5, maxMonths, limits, fetcher: hiding(store, hidden).fetcher });
+    assert.deepEqual([report.counts.items, report.partial, report.complete], [10, true, true]);
+    assert.match(report.findings.find((f) => f.rule === 'OST-CRL-003').message, /^10 of 60 files.*, the newest 5 of the listing and 5 that it did not have$/);
   }
 });

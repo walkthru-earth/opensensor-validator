@@ -1,0 +1,56 @@
+# Changes
+
+What a caller sees. The pinned commit of stac-opensensor is in `spec.json`.
+
+## v0.2.0
+
+The commit of stac-opensensor, the exports and the needed Node version are those of v0.1.0.
+
+### What a caller must change
+
+- **`findings_left_out` has a new shape.** It was one number for each rule. Now it is an object of numbers by kind of
+  document, such as `{ "OST-DOC-001": { "host": 12 } }`. The kinds are `host`, `board` and `thumbnail`. The report holds
+  1000 findings of one rule for each kind, so up to 3000 of one rule. A copy of `report.schema.json` needs an update.
+- **`listing` is true only when every Thing that was checked was listed.** Before, one listed Thing was enough. So it can be
+  false now where it was true.
+- **`partial` can also come from `maxMonths`.** Do not read it as a sign of `maxFiles` alone. `OST-CRL-003` stands for files
+  and `OST-CRL-012` for months.
+- **The same store can get another result.** The list below says where. Read `incomplete` as no pass.
+- **`maxFiles` is no exact limit.** A run can check up to 20 more files for each Thing, when they came after the listing.
+
+### New
+
+- The option `maxMonths`, and `--max-months` for the command. It checks only the newest months of each Thing and reads
+  nothing of the older ones. The default is all months, as before.
+- The rule `OST-CRL-012`, an info. It names the months that were checked when older ones were left out.
+
+### Results that can differ for the same store
+
+- A linked document that is not in the listing is read before it is `OST-LNK-001`, for the newest 20 of each Thing. A
+  document that is there by then is no fault any more. A File Item is checked with its data file. A Catalog gives
+  `OST-CRL-008` and an incomplete run, since what belongs to it is not looked for.
+- A data file with no File Item in the listing gives `OST-PAR-002` only after the Item was asked for.
+- When a file came during the run, the Collection is read again. The extent has to fit the newer one, and `OST-COL-008`
+  comes only when neither of the two names the template of the newest file.
+- These reads cost requests only when something is not in the listing. The first kind is at most 20 for each Thing. The
+  second is one for each such data file.
+- A dead link on a store that answers 403 for a missing object gives `OST-CRL-001` and `incomplete`. With a listing it was
+  `OST-LNK-001` and `fail`.
+- Deep mode compares the CRC of a page, when the page has one, and the number of values that the footer gives for a column
+  chunk. A difference is `OST-PQT-001`.
+- A `description` and the texts of `opensensor:description_i18n` can be longer than 10,000 characters. Before, that gave
+  `OST-CRL-008`. The limit of 2 MB for a document still holds.
+- In a local store every symbolic link at the root gives `OST-CRL-011` and so `incomplete`. Before, only a link with a name
+  that starts with `thing=` did.
+- In a local store a day folder that is a symbolic link gives no false `OST-LNK-001` for the Items behind it. `OST-CRL-011`
+  is still there, so the run is `incomplete`.
+- A web address with a percent escape that is not UTF-8 is refused only when it is in the last folder.
+
+### Also
+
+- The wait before a new try of a read ends at once on an abort, and at the end of the time of the run.
+- A long listing needs less memory for names of a normal length.
+
+## v0.1.0
+
+The first release.

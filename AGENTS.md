@@ -18,6 +18,7 @@ A command and a library that check an OpenSensor store. Read [README.md](README.
 | `src/core/report.mjs` | Findings, the report, the text output |
 | `src/node/` | The local folder and the loader of `vendor/` |
 | `schema/report.schema.json` | The contract of the JSON report |
+| `CHANGELOG.md` | What changed for a caller, by version. The first version there is that of `package.json` |
 | `test/rules.test.mjs` | One broken store per case, with the exact rules it must give |
 | `test/http.test.mjs` | The web side, with the store of `test/web.mjs` that stands in for fetch |
 | `test/guards.test.mjs` | Hostile documents, listings, files, folders and options |
