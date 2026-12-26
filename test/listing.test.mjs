@@ -488,14 +488,21 @@ test('the time can end in the new read of the Collection, and then nothing is sa
   for (const maxMonths of [undefined, 1]) {
     const { fetcher } = hiding(store, /data_0315\.json/);
     let late = false;
-    const report = await validate(BASE, { maxMonths, limits: { ...limits, totalMs: 1500 }, fetcher: async (href, options) => {
+    let reads = 0;
+    // The clock jumps past the end of the run in that read, so a slow machine cannot end it sooner.
+    const { now } = Date;
+    const clock = t.mock.method(Date, 'now', () => now() + (reads > 0 ? LIMITS.totalMs : 0));
+    const report = await validate(BASE, { maxMonths, limits: { ...limits, totalMs: LIMITS.totalMs }, fetcher: (href, options) => {
       if (href.endsWith('data_0315.json')) late = true;
       if (late && href.endsWith(path)) {
-        await new Promise((done) => { setTimeout(done, 1600); });
+        reads += 1;
         return new Response('', { status: 503 });
       }
       return fetcher(href, options);
     } });
+    clock.mock.restore();
+    assert.equal(reads, 1);
+    assert.match(report.findings.find((f) => f.rule === 'OST-CRL-002').message, /seconds/);
     assert.equal(report.result, 'incomplete', JSON.stringify(report.summary.by_rule));
     assert.ok(!newRules(report).includes('COL-008'));
   }
