@@ -8,6 +8,10 @@ What a caller sees. The pinned commit of stac-opensensor is in `spec.json`.
   day after the time of the run.
 - With `maxFiles` or `maxMonths` such files are no longer read and take no place of the present ones. `partial` is then true,
   also with no `OST-CRL-003` and no `OST-CRL-012`. A Thing that has only such files gives `OST-CRL-009` and `incomplete`.
+  When such files were left out, `OST-SER-004` is not reported, and `OST-LNK-005` is not when `updated` is after the margin.
+  An `OST-COL-008` becomes an `OST-CRL-008`, and the result is then `incomplete` and not `fail`. Without a listing the links
+  to such files and folders are asked for, at most 20 for each Thing with the other late reads, so that a dead one is still
+  `OST-LNK-001`.
 - The new option `now`, and `--now` for the command, gives the time of the run. The default is the clock.
 - The report has the new member `now`. A copy of `report.schema.json` needs an update.
 - A finding can have the new member `listed`, which is only ever `false`. A full listing of the Thing then does not have the

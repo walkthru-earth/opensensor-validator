@@ -31,6 +31,8 @@ const check = async (store, options) => {
   return all;
 };
 const read = (asked) => [...new Set(asked.filter((path) => /\/data_\d{4}(_\d\d)?\.json$/.test(path)))].sort();
+// The files that were read without those that start after the margin, which only a link names when there is no listing.
+const readPresent = (asked, report) => read(asked).filter((path) => !named(report).some((name) => path.startsWith(name.replace(/\.parquet$/, '.json'))));
 // Puts copies of the first file of the newest month at these places, with their links.
 const add = (store, month, places) => {
   const from = `${store.months.find((name) => name === 'year=2026/month=12')}/day=23/data_0000`;
@@ -63,7 +65,9 @@ for (const list of LISTS) {
       const name = JSON.stringify(options);
       assert.deepEqual(named(report), ['year=2027/'], name);
       assert.deepEqual([report.partial, report.complete, report.result], [true, true, 'pass'], name);
-      assert.ok(!asked.some((path) => path.includes('year=2027')), name);
+      // Without a listing the linked Catalog is asked for once, after the files.
+      assert.deepEqual(asked.filter((path) => path.includes('year=2027')), list ? [] : ['year=2027/catalog.json'], name);
+      assert.equal(/It is known from a link only$/.test(of(report, 'NAM-004')[0].message), !list, name);
       assert.deepEqual(read(asked), read((await check(present, { list, ...options })).asked), name);
       assert.match(of(report, 'NAM-004')[0].message, /not (read|looked into)/);
     }
@@ -77,7 +81,7 @@ for (const list of LISTS) {
       const { report, asked } = await check(store, { list, ...options });
       assert.deepEqual(named(report), ['year=2027/', 'year=2028/', 'year=2029/'], JSON.stringify(options));
       const alone = await check(present, { list, ...options });
-      assert.equal(asked.length, alone.asked.length);
+      assert.equal(asked.length, alone.asked.length + (list ? 0 : 3));
       const rest = (r) => r.findings.filter((f) => f.rule !== 'OST-NAM-004').map((f) => [f.rule, f.path, f.message]);
       assert.deepEqual(rest(report), rest(alone.report));
     }
@@ -93,8 +97,9 @@ for (const list of LISTS) {
       const { report, asked } = await check(store, { list, now, ...options });
       assert.deepEqual(named(report), want, JSON.stringify(options));
       // The two on the edge and just before it are the newest present ones.
-      assert.deepEqual(read(asked), ['year=2026/month=10/day=24/data_0445.json', 'year=2026/month=10/day=24/data_0500.json']);
-      assert.ok(!asked.some((path) => /month=1[12]/.test(path)), asked.join(' '));
+      assert.deepEqual((list ? read(asked) : readPresent(asked, report)), ['year=2026/month=10/day=24/data_0445.json', 'year=2026/month=10/day=24/data_0500.json']);
+      assert.ok(!asked.some((path) => /day=2[56].*parquet|0515.*parquet/.test(path)));
+      assert.deepEqual(asked.filter((path) => /month=1[12]/.test(path)), list ? [] : ['year=2026/month=11/catalog.json', 'year=2026/month=12/catalog.json']);
     }
   });
 
@@ -105,7 +110,7 @@ for (const list of LISTS) {
     for (const maxMonths of [1, 2]) {
       const { report, asked } = await check(store, { list, now, maxMonths });
       assert.deepEqual(named(report), ['year=2027/month=01/day=23/']);
-      assert.deepEqual(read(asked), monthsBack('2026-12', maxMonths).flatMap((m) => [`${m}/day=23/data_0000.json`, `${m}/day=23/data_0015.json`]).sort(), String(maxMonths));
+      assert.deepEqual((list ? read(asked) : readPresent(asked, report)), monthsBack('2026-12', maxMonths).flatMap((m) => [`${m}/day=23/data_0000.json`, `${m}/day=23/data_0015.json`]).sort(), String(maxMonths));
       assert.match(of(report, 'CRL-012')[0].message, new RegExp(`^the newest ${maxMonths} months?, year=2026/month=12 back`));
       assert.match(of(report, 'CRL-012')[0].message, new RegExp(`Left out are ${3 - maxMonths} older month`));
     }
@@ -172,10 +177,10 @@ test('the time is read once from the clock when no one is given', async (t) => {
   const store = new Copy(t);
   const { now } = Date;
   let calls = 0;
-  const clock = t.mock.method(Date, 'now', () => { calls += 1; return calls === 1 ? Date.UTC(2026, 11, 20) : now(); });
+  // Every call is a second later, so a second read gives another time.
+  const clock = t.mock.method(Date, 'now', () => { calls += 1; return now() + calls * 1000; });
   const report = await validate(store.root, { mode: 'json', limits: { totalMs: 2 ** 40 } });
   clock.mock.restore();
-  // The first call is the start of the budget, and the run takes the next one for its start and for the rule.
   assert.equal(report.now, report.started);
 });
 
@@ -231,8 +236,13 @@ test('thousands of future names cost no reads and few findings', async () => {
   linked.json('collection.json', (d) => { for (let year = 2027; year < 9999; year += 1) d.links.push(link('child', `./year=${year}/catalog.json`)); });
   for (const options of [{ maxMonths: 1 }, { maxFiles: 2 }]) {
     const { report, asked } = await check(linked, { list: false, ...options });
-    assert.ok(asked.length < 30, String(asked.length));
+    assert.ok(asked.length < 50, String(asked.length));
     assert.deepEqual([report.counts.items, report.summary.by_rule['OST-NAM-004'], report.partial], [2, 7972, true]);
+    // 20 of the links are asked for, after the present files.
+    const links = asked.map((path, i) => [path, i]).filter(([path]) => /year=(?!2026)\d+\/catalog/.test(path));
+    assert.equal(links.length, 20);
+    assert.ok(asked.findLastIndex((path) => /\/data_/.test(path)) < links[0][1]);
+    assert.deepEqual([report.result, report.summary.by_rule['OST-LNK-001']], ['fail', 20]);
   }
 });
 
@@ -323,7 +333,49 @@ test('a check that needs the files that were left out says nothing false', async
   months.json('collection.json', (d) => { d.updated = '2026-12-30T00:14:59Z'; });
   for (const options of [{ maxFiles: 5 }, { maxMonths: 1 }]) {
     assert.ok(!newRules((await check(months, { list: false, ...options })).report).includes('LNK-005'));
+    // None of them explains an updated that is not after the margin.
+    const before = new Months(monthsBack('2026-12', 1), 2);
+    add(before, 'year=2026/month=12', ['day=30/data_0000']);
+    for (const [updated, isStale] of [['2026-12-25T12:00:00Z', true], ['2026-12-25T12:00:00.001Z', false]]) {
+      before.json('collection.json', (d) => { d.updated = updated; });
+      assert.equal(newRules((await check(before, { list: false, ...options })).report).includes('LNK-005'), isStale, updated);
+    }
     assert.ok(newRules((await check(new Months(monthsBack('2026-12', 1)), { list: false, ...options })).report).every((rule) => rule === 'CRL-004'));
+  }
+});
+
+test('without a listing a dead link to a future document is still a fault', async () => {
+  const now = '2026-10-24T12:00:00Z';
+  const month = (d) => { d.links.push(link('child', './month=12/catalog.json')); };
+  const item = (d) => { d.links.push(link('item', './day=30/data_0000.json')); };
+  for (const [path, edit, dead, name] of [['year=2026/catalog.json', month, 'year=2026/month=12/catalog.json', 'year=2026/month=12/'], ['year=2026/month=10/catalog.json', item, 'year=2026/month=10/day=30/data_0000.json', 'year=2026/month=10/day=30/']]) {
+    for (const options of PART) {
+      const store = new Months(['year=2026/month=10'], 2);
+      store.json(path, edit);
+      const { report, asked } = await check(store, { list: false, now, ...options });
+      assert.deepEqual([report.result, of(report, 'LNK-001').map((f) => f.path), named(report)], ['fail', [dead], [name]], JSON.stringify(options));
+      assert.equal(asked.filter((one) => one === dead).length, 1);
+      // A store that gives no clear answer leaves it open.
+      const special = (url) => (url.pathname.endsWith(dead) ? new Response('', { status: 403 }) : undefined);
+      const open = await check(store, { list: false, now, special, ...options });
+      assert.deepEqual([open.report.result, of(open.report, 'CRL-001').map((f) => f.path)], ['incomplete', [dead]]);
+      // What is there is not checked.
+      store.set(dead, '{');
+      assert.equal((await check(store, { list: false, now, ...options })).report.result, 'pass');
+    }
+  }
+});
+
+test('the reads of late documents and of future links have one limit', async () => {
+  // The top is listed and the year is not. So the years are missing in the listing, and the months are known from links only.
+  const store = new Months(['year=2026/month=10'], 2);
+  store.json('year=2026/catalog.json', (d) => { for (const month of ['11', '12']) d.links.push(link('child', `./month=${month}/catalog.json`)); });
+  for (const [years, want] of [[30, [20, 0]], [19, [19, 1]], [5, [5, 2]]]) {
+    store.json('collection.json', (d) => { d.links = d.links.filter((l) => !/year=20(2[7-9]|[345]\d)/.test(l.href)); for (let i = 0; i < years; i += 1) d.links.push(link('child', `./year=${2027 + i}/catalog.json`)); });
+    const special = (url) => (url.searchParams.get('prefix')?.endsWith('year=2026/') ? new Response('', { status: 500 }) : undefined);
+    const { report, asked } = await check(store, { now: '2026-10-24T12:00:00Z', maxMonths: 1, special });
+    assert.deepEqual([/year=20(2[7-9]|[345]\d)\/catalog/, /month=1[12]\/catalog/].map((pattern) => asked.filter((path) => pattern.test(path)).length), want);
+    assert.equal(report.result, 'fail');
   }
 });
 

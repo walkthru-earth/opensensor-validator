@@ -172,6 +172,9 @@ const isDate = (y, m, d) => {
   return date.getUTCFullYear() === Number(y) && date.getUTCMonth() === Number(m) - 1 && date.getUTCDate() === Number(d);
 };
 
+// How many documents of a Thing that the listing does not have are read before they are reported.
+const GONE_READS = 20;
+
 // Files that start after the time of the run
 
 // How far a file can start after the time of the run, for time zones and small errors of a clock.
@@ -198,29 +201,46 @@ const futureAt = ({ future: { edge } }, path) => {
   const parts = path.split('/');
   return parts.map((_, i) => parts.slice(0, i + 1).join('/')).find((name) => isLater(name, edge) && startOf(name) !== undefined);
 };
-// count is the number of files that are known, or undefined for a folder that is only known by its name. With maxFiles or
-// maxMonths nothing of it is read.
-const reportFuture = (run, store, at, count) => {
+// count is the number of files that are known, or undefined for a folder that is only known by its name. isLinked says that
+// there is no listing of it, so that only a link names it. With maxFiles or maxMonths no file of it is checked.
+const reportFuture = (run, store, at, { count, isLinked }) => {
   const { report, options, future } = run;
   const isFile = at.split('/').length === 4;
   const what = isFile ? 'the file starts' : count === undefined ? 'the folder starts' : `the folder has ${count} ${count === 1 ? 'file' : 'files'} and starts`;
   const text = (ms) => new Date(ms).toISOString();
-  report.add('NAM-004', store.label(isFile ? `${at}.parquet` : `${at}/`), `${what} more than one day after the time of the run${isPart(options) ? ', so it was not looked into' : ''}`, { expected: `${text(future.latest)} at the latest`, actual: text(startOf(at)) });
+  report.add('NAM-004', store.label(isFile ? `${at}.parquet` : `${at}/`), `${what} more than one day after the time of the run${isPart(options) ? ', so it was not looked into' : ''}${isLinked ? '. It is known from a link only' : ''}`, { expected: `${text(future.latest)} at the latest`, actual: text(startOf(at)) });
   if (!isPart(options)) return;
   run.hasFuture = true;
   report.leftFuture = true;
 };
 // Reports the files that start after the margin, and gives those that are checked. With maxFiles or maxMonths these are the
 // present ones only, so that no file of the future takes the place of one.
-const takePresent = (run, store, stems) => {
+const takePresent = (run, store, stems, isLinked = false) => {
   const counts = new Map();
   const present = stems.filter((stem) => {
     const at = futureAt(run, stem);
-    if (at !== undefined) counts.set(at, (counts.get(at) ?? 0) + 1);
+    if (at !== undefined) {
+      counts.set(at, (counts.get(at) ?? 0) + 1);
+      if (isLinked && isPart(run.options)) run.laterLinks.push({ path: `${stem}.json`, message: 'a month Catalog links it and it is not in the store' });
+    }
     return at === undefined;
   });
-  for (const [at, count] of counts) reportFuture(run, store, at, count);
+  for (const [at, count] of counts) reportFuture(run, store, at, { count, isLinked });
   return isPart(run.options) ? present : stems;
+};
+// The same for a year or month folder that is only known by its name. Only for maxFiles and maxMonths.
+const leaveFolder = (run, store, folder, isLinked) => {
+  reportFuture(run, store, folder, { isLinked });
+  if (isLinked) run.laterLinks.push({ path: `${folder}/catalog.json`, message: 'its parent links it and it is not in the store' });
+};
+// Without a listing a link to what starts after the margin can be dead, which is a fault as for any other link. So the
+// store is asked whether the first ones are there, the oldest first. These reads and those of checkGone have one limit.
+const checkLaterLinks = async (run, store) => {
+  const asked = run.laterLinks.sort((a, b) => (a.path < b.path ? -1 : 1)).slice(0, GONE_READS - run.goneReads);
+  await pool(asked, run.options.concurrency, async ({ path, message }) => {
+    const label = store.label(path);
+    if (await attempt(run, label, undefined, async () => (await store.tail(path, 16)) === null)) run.report.add('LNK-001', label, message);
+  });
 };
 
 // Sorts the listed objects into Items and data files, and reports names that are not part of the layout. A Catalog can link
@@ -305,7 +325,7 @@ const walkCatalogs = async (run, store, collection, listed, files) => {
     if (!isPart(run.options) || futureAt(run, folder) === undefined) return false;
     folders ??= files && new Set([...files.keys()].flatMap((path) => [path.split('/', 1)[0], path.split('/', 2).join('/')]));
     if (folders && !folders.has(folder)) gone.push({ path: `${folder}/catalog.json`, kind: 'catalog', message: 'its parent links it and it is not in the store' });
-    else reportFuture(run, store, folder);
+    else leaveFolder(run, store, folder, !folders);
     return true;
   };
 
@@ -420,7 +440,7 @@ const checkPair = async (run, store, stem, { listed, linked, hint, late }) => {
 };
 
 // The Collection against all File Items that were read.
-const checkExtent = ({ report, spec, collection, options, hasFuture }, store, pairs, listed) => {
+const checkExtent = ({ report, spec, collection, options, future, hasFuture }, store, pairs, listed) => {
   const { microsOf } = spec.canonical;
   const label = store.label('collection.json');
   const micros = (text) => (typeof text === 'string' ? microsOf(text) : NaN);
@@ -440,8 +460,8 @@ const checkExtent = ({ report, spec, collection, options, hasFuture }, store, pa
     const out = seen.find(({ bbox }) => isBox(bbox) && !(box[0] <= bbox[0] + 1e-9 && box[1] <= bbox[1] + 1e-9 && box[2] >= bbox[2] - 1e-9 && box[3] >= bbox[3] - 1e-9));
     if (out) report.add('COL-005', label, `${out.stem}.json is outside`, { expected: out.bbox, actual: box });
   }
-  // A newer file that was left out can be the one that updated stands for.
-  if (!listed && !hasFuture && micros(updated) > last.end) {
+  // A file that was left out ends after the margin, so it can explain an updated after it and none before it.
+  if (!listed && micros(updated) > last.end && !(hasFuture && micros(updated) > future.latest * 1000)) {
     report.add('LNK-005', label, `${last.stem}.json is the newest one a month Catalog links`, { expected: updated, actual: text(last.end) });
   }
   if (!listed || options.maxFiles !== undefined || options.maxMonths !== undefined) return;
@@ -498,9 +518,6 @@ const checkPairs = async (run, store, pairs, listed, latest = run.collection) =>
   await attempt(run, store.label(''), undefined, () => checkSeries(run, store, pairs, latest));
 };
 
-// How many documents of a Thing that the listing does not have are read before they are reported.
-const GONE_READS = 20;
-
 // Checks the linked documents that the listing does not have. gone has each one as { path, kind, message, isNew, undated }. A
 // host can write a document and its link after the listing, so the newest ones are read. When all of these are gone the listing
 // is right, and it stands for the others too. If not, it can be behind, and it says nothing about the others.
@@ -521,6 +538,7 @@ const checkGone = async (run, store, gone, { pairs, stemsOf, hint }) => {
     .sort((a, b) => a.isLast - b.isLast || (a.path < b.path ? 1 : -1));
   const isBehind = pairs.some(({ isLate }) => isLate);
   const first = open.slice(0, GONE_READS);
+  run.goneReads = first.length;
   const late = [];
   const isUnlisted = unlisted(run, store);
   const unlistedAt = (path, undated) => (undated?.has(path) ? undefined : isUnlisted);
@@ -667,9 +685,9 @@ const newestMonths = (run, store) => {
     return known.years;
   };
   // Reports the folders that start after the margin and gives the others.
-  const presentOf = (folders) => folders.filter((folder) => {
+  const presentOf = (folders, isLinked) => folders.filter((folder) => {
     if (futureAt(run, folder) === undefined) return true;
-    reportFuture(run, store, folder);
+    leaveFolder(run, store, folder, isLinked);
     return false;
   });
   // A month that has only files of the future does not count as one. Only the month in which the margin ends can be that.
@@ -729,7 +747,7 @@ const newestMonths = (run, store) => {
       top = new Set(found.files);
     }
     const all = newestFirst(found ? found.folders : yearLinks(), YEAR_FOLDER);
-    const folders = presentOf(all);
+    const folders = presentOf(all, !found);
     for (const folder of all.slice(0, all.length - folders.length)) later.add(folder);
     let empty = 0;
     for (const [i, folder] of folders.entries()) {
@@ -740,7 +758,7 @@ const newestMonths = (run, store) => {
         checkLevel(level, MONTH_FOLDER);
         year.names = new Set(level.folders);
       } else await openYear(year);
-      const inYear = presentOf(newestFirst(level ? level.folders : year.linked, MONTH_FOLDER));
+      const inYear = presentOf(newestFirst(level ? level.folders : year.linked, MONTH_FOLDER), !level);
       if (inYear.length === 0) empty += 1;
       for (const [j, name] of inYear.entries()) {
         const month = { folder: name, year };
@@ -852,12 +870,16 @@ const newestMonths = (run, store) => {
         reportNewYears(run, store, newest, (year) => seen.has(year) || isLeftOut(year));
         await files.compare(newest);
       };
+      const checkLinks = async () => {
+        await checkLate();
+        await checkLaterLinks(run, store);
+      };
       for (; !step.done; step = await steps.next()) {
         const month = step.value;
         if (!month.listed) await openMonth(month);
         const { listed, mine = new Set() } = month;
         const all = [...(listed ? new Set([...listed.items, ...listed.data]) : mine)].sort();
-        const stems = takePresent(run, store, all);
+        const stems = takePresent(run, store, all, !listed);
         month.present = stems;
         month.isFuture = all.length > 0 && stems.length === 0;
         total += stems.length;
@@ -871,7 +893,7 @@ const newestMonths = (run, store) => {
       await compare();
       await checkOthers();
       if (view) run.listed.add(store);
-      await checkHost(checkLate);
+      await checkHost(checkLinks);
     } finally {
       files?.tell();
       if (store.local) reportLinks(run, store, store.links.filter((path) => !isLeftOut(path)));
@@ -904,7 +926,7 @@ export const checkThing = async (parent, store, thing) => {
   const label = store.label('collection.json');
   let collection = await readDocument(parent, store, 'collection.json', 'collection');
   if (collection === null) report.add('LNK-001', label, 'the Thing has no Collection');
-  const run = { ...parent, thing: thing ?? collection?.id, collection: collection ?? undefined };
+  const run = { ...parent, thing: thing ?? collection?.id, collection: collection ?? undefined, laterLinks: [], goneReads: 0 };
   // Before the listing, which can already have a finding about it.
   if (pictureOf(collection)) report.pictures.add(store.label(pictureOf(collection)));
   const newest = options.maxMonths === undefined ? undefined : newestMonths(run, store);
@@ -933,7 +955,7 @@ export const checkThing = async (parent, store, thing) => {
   }
   const listed = files && sortFiles(run, store, files.keys());
   const { linked, gone, opened } = await walkCatalogs(run, store, collection, listed, files);
-  const stems = takePresent(run, store, [...(listed ? new Set([...listed.items, ...listed.data]) : linked)].sort());
+  const stems = takePresent(run, store, [...(listed ? new Set([...listed.items, ...listed.data]) : linked)].sort(), !listed);
   if (stems.length === 0) report.add('CRL-009', store.label(''), run.hasFuture ? ALL_FUTURE : listed ? 'the folder has no data file and no File Item' : 'no month Catalog links a File Item, and there is no listing');
   const newestStems = options.maxFiles === undefined ? stems : stems.slice(-options.maxFiles);
   let [chosen, total, more] = [newestStems.length, stems.length, 0];
@@ -962,6 +984,7 @@ export const checkThing = async (parent, store, thing) => {
       total += late.total;
       await compareAgain();
     }
+    await checkLaterLinks(run, store);
   } finally {
     between.tell();
     if (chosen < total) report.add('CRL-003', store.label(''), partText(chosen, total, more));
