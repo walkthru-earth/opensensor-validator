@@ -519,9 +519,11 @@ const newestMonths = (run, store) => {
     const [name] = /^year=\d{4}(?:\/month=\d{2})?(?=\/|$)/.exec(path) ?? [];
     return name !== undefined && name < oldest.slice(0, name.length);
   };
-  // With a listing a Catalog of a folder that is not in it is gone, and no read is needed to know that.
+  // With a listing a Catalog of a folder that is not in it is gone, and no read is needed to know that. A local folder
+  // that is a symbolic link is not in it either, and nobody knows what is behind it.
   const checkGone = (linked, names) => {
-    for (const folder of linked) if (!names.has(folder) && !isLeftOut(folder)) report.add('LNK-001', store.label(`${folder}/catalog.json`), 'its parent links it and it is not in the store');
+    const hidden = new Set(store.links);
+    for (const folder of linked) if (!names.has(folder) && !hidden.has(folder) && !isLeftOut(folder)) report.add('LNK-001', store.label(`${folder}/catalog.json`), 'its parent links it and it is not in the store');
   };
 
   // What only the host writes, the Catalogs first and then the guides.
@@ -571,6 +573,8 @@ const newestMonths = (run, store) => {
       const compare = async () => {
         if (compared) return;
         compared = true;
+        // The Collection was read after the listing of the first month. A board can upload before the later ones too.
+        if (top && !store.local && months.length > 1) run.collection = await readDocument(run, store, 'collection.json', 'collection') ?? run.collection;
         await checkPairs(run, store, pairs, months.every((m) => m.listed));
       };
       for (; !step.done; step = await steps.next()) {
@@ -606,6 +610,12 @@ const newestMonths = (run, store) => {
   return { start, finish };
 };
 
+// The name of the thumbnail beside a Collection.
+const pictureOf = (collection) => {
+  const picture = collection?.assets?.thumbnail?.href;
+  return typeof picture === 'string' && /^\.\/[A-Za-z0-9._-]+$/.test(picture) ? picture.slice(2) : undefined;
+};
+
 // store is rooted at the Thing folder. Returns the Collection, or null when it is missing.
 export const checkThing = async (parent, store, thing) => {
   const { report, options } = parent;
@@ -614,6 +624,8 @@ export const checkThing = async (parent, store, thing) => {
   let collection = await readDocument(parent, store, 'collection.json', 'collection');
   if (collection === null) report.add('LNK-001', label, 'the Thing has no Collection');
   const run = { ...parent, thing: thing ?? collection?.id, collection: collection ?? undefined };
+  // Before the listing, which can already have a finding about it.
+  if (pictureOf(collection)) report.pictures.add(store.label(pictureOf(collection)));
   const newest = options.maxMonths === undefined ? undefined : newestMonths(run, store);
   const files = newest ? await newest.start() : await listFiles(run, store, collection);
   // A board can upload while this runs. A Collection read after the listing covers every listed file.
@@ -627,10 +639,8 @@ export const checkThing = async (parent, store, thing) => {
     const glob = collection['partition:glob'];
     if (typeof glob !== 'string' || !glob.includes(`/thing=${show(id)}/`)) report.add('COL-007', label, show(glob, 300), { expected: `thing=${show(id)}` });
     await checkMarkdown(run, store, '', collection);
-    const picture = collection.assets?.thumbnail?.href;
-    const name = typeof picture === 'string' && /^\.\/[A-Za-z0-9._-]+$/.test(picture) ? picture.slice(2) : undefined;
+    const name = pictureOf(collection);
     if (name) {
-      report.pictures.add(store.label(name));
       const found = files ? files.has(name) : await attempt(run, store.label(name), undefined, async () => (await store.tail(name, 16)) !== null);
       if (found === false) report.add('FIL-001', store.label(name), 'the Collection names it and it is not in the store');
     }
@@ -638,7 +648,7 @@ export const checkThing = async (parent, store, thing) => {
 
   if (newest) {
     await newest.finish();
-    return collection;
+    return run.collection;
   }
   const listed = files && sortFiles(run, store, files.keys());
   const linked = await walkCatalogs(run, store, collection, listed);

@@ -196,6 +196,50 @@ test('a folder and the web give the same findings with maxMonths', async (t) => 
   assert.equal(found(await validate(join(folder, EPAPER), { mode: 'json', maxMonths: 3 }), 'CRL-011').length, 1);
 });
 
+test('a folder that is a symbolic link is not said to be missing', async (t) => {
+  const store = make(14);
+  for (const target of ['year=2026', store.months[0]]) {
+    const folder = mkdtempSync(join(tmpdir(), 'opensensor-months-'));
+    t.after(() => rmSync(folder, { recursive: true, force: true }));
+    for (const path of store.files().filter((name) => !name.startsWith(`${EPAPER}/${target}/`))) {
+      mkdirSync(dirname(join(folder, path)), { recursive: true });
+      writeFileSync(join(folder, path), store.read(path));
+    }
+    symlinkSync(tmpdir(), join(folder, EPAPER, target));
+    const report = await validate(join(folder, EPAPER), { mode: 'json', maxMonths: 1 });
+    assert.deepEqual(newRules(report), ['CRL-011', 'CRL-012'], target);
+    assert.equal(report.result, 'incomplete', target);
+  }
+});
+
+test('a Collection that changes before an older month is listed is read again', async () => {
+  const store = make(3);
+  const [, second] = store.months;
+  const late = store.read(`${EPAPER}/collection.json`);
+  store.json('collection.json', (d) => { d.extent.temporal.interval[0][0] = '2026-12-01T00:00:00Z'; });
+  // The board writes the older file and its Collection just before the older month is listed.
+  const special = (url) => {
+    if (url.searchParams.get('prefix')?.endsWith(`${second}/`)) store.set('collection.json', late);
+    return undefined;
+  };
+  assert.deepEqual((await run(store, { mode: 'json', maxMonths: 2, special })).rules, ['CRL-012']);
+});
+
+test('the thumbnail has its kind from the first finding on', async (t) => {
+  const add = Report.prototype.add;
+  const early = [];
+  t.after(() => { Report.prototype.add = add; });
+  Report.prototype.add = function record(name, path, ...rest) {
+    if (path.endsWith('zmap.png')) early.push([name, this.pictures.has(path)]);
+    return add.call(this, name, path, ...rest);
+  };
+  const store = make(1);
+  store.set('zmap.png', 'x');
+  store.json('collection.json', (d) => { d.assets.thumbnail.href = './zmap.png'; });
+  for (const maxMonths of [1, undefined]) await run(store, { mode: 'json', maxMonths });
+  assert.deepEqual(early, [['NAM-003', true], ['NAM-003', true]]);
+});
+
 // Hostile stores
 
 test('hostile links of a Collection and a Catalog cost a few reads', async () => {
