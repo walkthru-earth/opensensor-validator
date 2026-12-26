@@ -86,6 +86,7 @@ say that the tool could not see everything. On their own they give the result `i
 | OST-NAM-001 | error | json \* | An object in a day folder does not have a name of the profile | PROFILE.md, File names |
 | OST-NAM-002 | error | json \* | A partition folder is not a zero padded UTC date | PROFILE.md, Partitions |
 | OST-NAM-003 | info | json \* | An object of the Thing folder is not part of the layout | PROFILE.md, Catalog layout |
+| OST-NAM-004 | warning | json | A data file, or a whole day, month or year folder, starts more than one day after the time of the run | PROFILE.md, Find a file from the time. It says that a board clock can be ahead and has no MUST on it |
 
 ## Pairs of data file and File Item
 

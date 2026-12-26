@@ -55,6 +55,7 @@ const table = [
   ['NAM-001', 'error', 'json', 'An object in a day folder does not have a name of the profile', `${P}, File names`, true],
   ['NAM-002', 'error', 'json', 'A partition folder is not a zero padded UTC date', `${P}, Partitions`, true],
   ['NAM-003', 'info', 'json', 'An object of the Thing folder is not part of the layout', `${P}, Catalog layout`, true],
+  ['NAM-004', 'warning', 'json', 'A data file, or a whole day, month or year folder, starts more than one day after the time of the run', `${P}, Find a file from the time. It says that a board clock can be ahead and has no MUST on it`],
 
   ['PAR-001', 'error', 'json', 'A File Item has no data file', `${P}, File Item`],
   ['PAR-002', 'error', 'header', 'A data file that must have a File Item has none', `${P}, Canonical form`, true],

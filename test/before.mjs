@@ -18,7 +18,7 @@ const damage = (store) => {
 };
 const OPTIONS = [{ mode: 'json' }, { mode: 'header' }, { mode: 'deep' }, { maxFiles: 1 }];
 // The time and the address of a run, the tool and its pin are not what the store gives.
-const stable = ({ tool, spec, target, started, duration_ms, ...rest }) => rest;
+const stable = ({ tool, spec, target, now, started, duration_ms, ...rest }) => rest;
 
 export const reportsOf = async (t, validate) => {
   const reports = {};
