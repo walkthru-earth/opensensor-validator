@@ -158,7 +158,9 @@ test('a link to a month or a year that is not in the listing is reported and tak
   store.json('collection.json', (d) => { d.links.push({ rel: 'child', href: './year=9999/catalog.json', type: 'application/json', title: 'x' }); });
   const { asked, report } = await run(store, { mode: 'json', maxMonths: 1 });
   assert.deepEqual(found(report, 'LNK-001').map((f) => f.path), ['year=2026/month=12/catalog.json', 'year=9999/catalog.json']);
-  assert.deepEqual(monthsIn(asked), [store.months[1]]);
+  // The month that is gone is read once, before the report says so.
+  assert.deepEqual(monthsIn(asked), store.months.slice(0, 2));
+  assert.deepEqual(asked.filter((path) => path.includes(store.months[0])), [`${store.months[0]}/catalog.json`]);
   assert.equal(report.counts.items, 1);
 });
 
@@ -332,6 +334,42 @@ test('the stop after ten years with no month is a limit and never a pass', async
   const { report, rules } = await run(store, { list: false, mode: 'json', maxMonths: 3 });
   assert.deepEqual([report.result, report.complete, report.counts.items], ['incomplete', false, 1]);
   assert.deepEqual(rules, ['CRL-004', 'CRL-008']);
+  assert.match(found(report, 'CRL-008')[0].message, /so 6 older years were not looked at/);
+  const one = await run(new Months(['year=2026/month=12', 'year=2015/month=05']), { list: false, mode: 'json', maxMonths: 3 });
+  assert.match(found(one.report, 'CRL-008')[0].message, /so 1 older year was not looked at/);
+  // Ten empty years with nothing older leave nothing out.
+  const ten = new Months(['year=2026/month=12', 'year=2017/month=05']);
+  for (const year of ['2026', '2017']) ten.json(`year=${year}/catalog.json`, (d) => { d.links = d.links.filter((l) => l.rel !== 'child'); });
+  assert.deepEqual((await run(ten, { list: false, mode: 'json', maxMonths: 3 })).rules, ['CRL-004', 'CRL-009']);
+});
+
+test('every folder out of place is looked into in a local folder', async (t) => {
+  const store = make(1);
+  for (let i = 10; i < 25; i += 1) store.set(`year=2026/x${i}/notes.txt`, 'x');
+  const folder = mkdtempSync(join(tmpdir(), 'opensensor-months-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  for (const name of store.files()) {
+    mkdirSync(dirname(join(folder, name)), { recursive: true });
+    writeFileSync(join(folder, name), store.read(name));
+  }
+  const report = await validate(join(folder, EPAPER), { mode: 'json', maxMonths: 3 });
+  assert.deepEqual([newRules(report), report.summary.by_rule['OST-NAM-003']], [['NAM-003'], 15]);
+});
+
+test('a slow or a failed folder out of place hides nothing about the files', async () => {
+  const store = make(1, 2);
+  // The time is over after the first of the two, so the second one stops the run.
+  for (const name of ['foo', 'goo']) store.set(`year=2026/${name}/notes.txt`, 'x');
+  const { fetcher } = server(store, { pageSize: 1000 });
+  const slow = async (href, options) => {
+    if (new URL(href).searchParams.get('prefix')?.endsWith('/foo/')) await new Promise((done) => { setTimeout(done, 1600); });
+    return fetcher(href, options);
+  };
+  const late = await validate(THING, { fetcher: slow, maxMonths: 3, limits: { ...limits, totalMs: 1500 } });
+  assert.ok(newRules(late).includes('CRL-002') && newRules(late).includes('SER-002'), newRules(late).join(' '));
+  const special = (url) => (url.searchParams.get('prefix')?.endsWith('/foo/') ? new Response('', { status: 500 }) : undefined);
+  const { report, rules } = await run(store, { mode: 'json', maxMonths: 3, special });
+  assert.deepEqual([report.listing, report.result, rules], [false, 'incomplete', ['CRL-001']]);
 });
 
 test('a month with a Catalog and no File Item that no document links is as without the option', async () => {
@@ -363,9 +401,10 @@ test('hostile links of a Collection and a Catalog cost a few reads', async () =>
   assert.ok(dead.asked.length < 40, `${dead.asked.length} reads`);
   assert.notEqual(dead.report.result, 'pass');
   assert.equal(dead.report.complete, false);
-  // With a listing the years that are not there are named without a read, and the files are still found.
+  // With a listing the years that are not there are named after a few reads, and the files are still found.
   const listed = await run(store, { mode: 'json', maxMonths: 1 });
-  assert.ok(listed.asked.length < 20);
+  // 20 of the missing years are read once before they are reported.
+  assert.ok(listed.asked.length < 40);
   assert.equal(listed.report.counts.items, 1);
   assert.ok(listed.report.summary.by_rule['OST-LNK-001'] > 7000);
   const names = make(2);
@@ -374,7 +413,8 @@ test('hostile links of a Collection and a Catalog cost a few reads', async () =>
   });
   for (const list of LISTS) {
     const { asked, report } = await run(names, { list, mode: 'json', maxMonths: 1 });
-    assert.deepEqual(monthsIn(asked), [names.months[0]]);
+    // A linked month=99 that is not in the listing is read once like every missing document.
+    assert.deepEqual(monthsIn(asked), [...(list ? ['year=2026/month=99'] : []), names.months[0]]);
     assert.equal(report.partial, true);
   }
   // A name that is no month is not read, and the report does not hide that.
@@ -490,6 +530,8 @@ test('the kind of a document comes from its place and from the picture of the Co
 
 test('a run without the option gives the report of v0.1.0', async (t) => {
   const before = JSON.parse(readFileSync(join(root, 'test/fixtures/report-v0.1.0.json'), 'utf8'));
+  // The damaged store links one File Item that is gone. It is now read once before it is reported.
+  for (const [name, report] of Object.entries(before)) if (/^damaged .* web true$/.test(name)) report.transfer.requests += 1;
   assert.deepEqual(JSON.parse(JSON.stringify(await reportsOf(t, validate))), before);
 });
 

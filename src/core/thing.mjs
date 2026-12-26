@@ -143,7 +143,7 @@ const checkListing = (hasCollection) => {
   if (!hasCollection) throw new Unread('the listing does not have the Collection that was just read');
 };
 
-// The objects of the Thing folder as path to size, or undefined when the store gives no listing.
+// The objects of the Thing folder, with has and keys, or undefined when the store gives no listing.
 const listFiles = async (run, store, collection) => {
   if (store.local) {
     const files = await attempt(run, store.label(''), undefined, () => store.list());
@@ -216,15 +216,39 @@ const linkedItems = ({ names }, monthDoc, month) => {
   return mine;
 };
 
-// The links of a month Catalog against the listing. items has at least the Items of this month, and stems are those.
-const compareLinks = ({ report }, store, month, mine, items, stems) => {
-  for (const stem of mine) if (!items.has(stem)) report.add('LNK-001', store.label(`${stem}.json`), `${month}/catalog.json links it and it is not in the store`);
+// How many documents of a Thing that the listing does not have are read before they are reported.
+const GONE_READS = 20;
+
+// Reports the linked documents that the listing does not have. gone has each one as { path, kind, message }. A host can
+// write a document and its link after the listing, so the first ones are read. When all of these are gone the listing is
+// right, and it stands for the others too. If not, it can be behind, and it says nothing about the others.
+const reportGone = async (run, store, gone) => {
+  const { report } = run;
+  const missing = ({ path, message }) => report.add('LNK-001', store.label(path), message);
+  const first = gone.slice(0, GONE_READS);
+  let away = 0;
+  await pool(first, run.options.concurrency, async (one) => {
+    if (await readDocument(run, store, one.path, one.kind) !== null) return;
+    away += 1;
+    missing(one);
+  });
+  const others = gone.slice(GONE_READS);
+  if (others.length === 0) return;
+  if (away === first.length) others.forEach(missing);
+  else report.add('CRL-008', store.label(others[0].path), `it is the first of ${others.length} linked documents that the listing does not have and that were not read, so nobody knows whether they are missing`);
+};
+
+// The links of a month Catalog against the listing. items has at least the Items of this month, and stems are those. gone
+// gets the Items that the listing does not have.
+const compareLinks = ({ report }, store, month, mine, items, stems, gone) => {
+  for (const stem of mine) if (!items.has(stem)) gone.push({ path: `${stem}.json`, kind: 'item', message: `${month}/catalog.json links it and it is not in the store` });
   for (const stem of stems) if (!mine.has(stem)) report.add('LNK-002', store.label(`${stem}.json`), `${month}/catalog.json does not link it`);
 };
 
 // Walks the year and month Catalogs. Returns the stems the month Catalogs link.
 const walkCatalogs = async (run, store, collection, listed) => {
   const linked = new Set();
+  const gone = [];
   // Sorted into folders once, since a listing can have very many folders with very many files.
   const byMonth = Map.groupBy(listed?.items ?? [], (stem) => stem.split('/', 2).join('/'));
   const byYear = Map.groupBy(byMonth.keys(), (folder) => folder.split('/', 1)[0]);
@@ -243,9 +267,10 @@ const walkCatalogs = async (run, store, collection, listed) => {
       if (!monthDoc) continue;
       const mine = linkedItems(run, monthDoc, month);
       for (const stem of mine) linked.add(stem);
-      if (listed) compareLinks(run, store, month, mine, listed.items, byMonth.get(month) ?? []);
+      if (listed) compareLinks(run, store, month, mine, listed.items, byMonth.get(month) ?? [], gone);
     }
   }
+  await reportGone(run, store, gone);
   return linked;
 };
 
@@ -530,7 +555,7 @@ const newestMonths = (run, store) => {
       if (empty === EMPTY_YEARS && i + 1 < folders.length) {
         left.years = folders.length - i - 1;
         left.limit = true;
-        report.add('CRL-008', here, `${empty} years have no month, so ${plural(left.years, 'older year')} were not looked at`);
+        report.add('CRL-008', here, `${empty} years have no month, so ${plural(left.years, 'older year')} ${left.years === 1 ? 'was' : 'were'} not looked at`);
         return;
       }
     }
@@ -544,11 +569,12 @@ const newestMonths = (run, store) => {
     const [name] = /^year=\d{4}(?:\/month=\d{2})?(?=\/|$)/.exec(path) ?? [];
     return name !== undefined && name < oldest.slice(0, name.length);
   };
-  // With a listing a Catalog of a folder that is not in it is gone, and no read is needed to know that. A local folder
-  // that is a symbolic link is not in it either, and nobody knows what is behind it.
+  // The linked Catalogs of folders that are not in the listing. A local folder that is a symbolic link is not in it
+  // either, and nobody knows what is behind it.
+  const gone = [];
   const checkGone = (linked, names) => {
     const hidden = new Set(store.links);
-    for (const folder of linked) if (!names.has(folder) && !hidden.has(folder) && !isLeftOut(folder)) report.add('LNK-001', store.label(`${folder}/catalog.json`), 'its parent links it and it is not in the store');
+    for (const folder of linked) if (!names.has(folder) && !hidden.has(folder) && !isLeftOut(folder)) gone.push({ path: `${folder}/catalog.json`, kind: 'catalog', message: 'its parent links it and it is not in the store' });
   };
 
   // What only the host writes, the Catalogs first and then the guides.
@@ -563,9 +589,10 @@ const newestMonths = (run, store) => {
       }
       for (const month of year.months) {
         await openMonth(month);
-        if (month.doc && month.listed) compareLinks(run, store, month.folder, month.mine, month.listed.items, month.listed.items);
+        if (month.doc && month.listed) compareLinks(run, store, month.folder, month.mine, month.listed.items, month.listed.items, gone);
       }
     }
+    await reportGone(run, store, gone);
     for (const { folder, doc } of guides.sort((a, b) => (a.folder < b.folder ? 1 : -1))) await checkMarkdown(run, store, `${folder}/`, doc);
   };
 

@@ -115,6 +115,9 @@ say that the run is not complete.
   look for that info when a pass has to cover every file.
 - Without a listing, `OST-LNK-005` warns when the month Catalogs look stale.
 - A listing that fails in another way, is refused after its first page or is cut is a failed read, `OST-CRL-001`.
+- A host can write a document after the listing. So a linked document that is not in the listing is read once before it is
+  reported as `OST-LNK-001`, for the first 20 of each Thing. When all of these are gone, the others are reported without a
+  read. If not, the others give one `OST-CRL-008`, and the run is not complete.
 - `listing` in the report is true only when every Thing that was checked was listed.
 
 With `--max-months` the tool goes from the newest month back.
@@ -125,8 +128,7 @@ With `--max-months` the tool goes from the newest month back.
 - It reads the data files of a month before it looks at the next one. With a listing all Catalogs of years and months come
   after the data files, and their guides always do. So a slow document of an older month never takes the time of the
   newest files.
-- With a listing, a linked month that is not in it is `OST-LNK-001` and does not count as one of the months. Without one it
-  does count.
+- With a listing, a linked month that is not in it does not count as one of the months. Without one it does.
 - It goes past at most 10 years with no month, since each one costs a read. Older years then give `OST-CRL-008`, so the run is
   `incomplete`.
 - A folder that is not a year or a month can hold a data file too. After the data files it looks into 10 of these, at one
