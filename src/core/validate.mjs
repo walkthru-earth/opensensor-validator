@@ -31,7 +31,7 @@ const isObject = (value) => typeof value === 'object' && value !== null && !Arra
 
 const checkOptions = (options) => {
   if (!isObject(options)) throw new EntryError('options is an object');
-  const { mode = 'header', list = true, maxFiles, allowHosts = [], limits = {}, severity, signal, fetcher, ...others } = options;
+  const { mode = 'header', list = true, maxFiles, maxMonths, allowHosts = [], limits = {}, severity, signal, fetcher, ...others } = options;
   // A typing error in an option must not turn a check off without a word.
   const unknown = Object.keys(others);
   if (unknown.length > 0) throw new EntryError(`${unknown.map((name) => show(name)).join(', ')} is not an option`);
@@ -41,6 +41,7 @@ const checkOptions = (options) => {
   if (fetcher !== undefined && typeof fetcher !== 'function') throw new EntryError('fetcher is a function with the shape of fetch');
   if (!MODES.includes(mode)) throw new EntryError(`mode is one of ${MODES.join(', ')}`);
   if (maxFiles !== undefined && !(Number.isInteger(maxFiles) && maxFiles > 0)) throw new EntryError('max files is a whole number above 0');
+  if (maxMonths !== undefined && !(Number.isInteger(maxMonths) && maxMonths > 0)) throw new EntryError('max months is a whole number above 0');
   if (!isObject(limits)) throw new EntryError('limits is an object of numbers');
   for (const [name, value] of Object.entries(limits)) {
     if (!Object.hasOwn(LIMITS, name)) throw new EntryError(`${name} is not a limit`);
@@ -54,7 +55,7 @@ const checkOptions = (options) => {
   } catch (e) {
     throw new EntryError(e.message);
   }
-  return { mode, list, maxFiles, allowHosts, severities, signal, limits: all, concurrency: all.concurrency };
+  return { mode, list, maxFiles, maxMonths, allowHosts, severities, signal, limits: all, concurrency: all.concurrency };
 };
 
 const checkRoot = async (run, store) => {
@@ -129,7 +130,8 @@ const checkRoot = async (run, store) => {
 const checkStore = async (store, spec, given, { target, entry, folder, origins, budget }) => {
   const report = new Report(given.severities);
   const started = Date.now();
-  const run = { report, spec, options: given, origins, places: [], names: new RegExp(`^${spec.canonical.FILE_NAME}\\.(?:parquet|json)$`) };
+  // places is where the Things are listed, and listed has the Things whose listing was read to the end.
+  const run = { report, spec, options: given, origins, places: [], listed: new Set(), names: new RegExp(`^${spec.canonical.FILE_NAME}\\.(?:parquet|json)$`) };
   try {
     const isThing = entry === 'collection.json' || (entry === undefined && THING_FOLDER.test(folder));
     const found = isThing ? false : await checkRoot(run, store);
@@ -149,7 +151,7 @@ const checkStore = async (store, spec, given, { target, entry, folder, origins, 
     spec: spec.pin,
     target,
     mode: given.mode,
-    listing: store.local || run.places.length > 0,
+    listing: store.local || (report.counts.things > 0 && run.listed.size === report.counts.things),
     started: new Date(started).toISOString(),
     duration_ms: Date.now() - started,
     transfer: { requests: budget.requests, bytes: budget.bytes },

@@ -1,7 +1,7 @@
 // The checks of one Thing folder, thing=<uuid>/.
 import { NoListing, NotAFile, Stopped, TooLarge, Unread } from './http.mjs';
 import { checkFooter, checkRows, compareItem, compareRows, isBox, itemWanted, templateDigestOf } from './file.mjs';
-import { listThing, listingOf } from './listing.mjs';
+import { listLevel, listMonth, listOther, listThing, listingOf } from './listing.mjs';
 import { MAX_COLUMNS } from './pages.mjs';
 import { readFooter, readRows, summaryOf } from './parquet.mjs';
 import { show } from './report.mjs';
@@ -117,29 +117,46 @@ export const checkMarkdown = async (run, store, folder, doc) => {
 
 const links = (doc, rel) => (Array.isArray(doc?.links) ? doc.links : []).filter((l) => l?.rel === rel && typeof l.href === 'string').map((l) => l.href);
 
-// The objects of the Thing folder as path to size, or undefined when the store gives no listing.
-const listFiles = async (run, store, collection) => {
-  const { report } = run;
-  if (store.local) {
-    const files = await attempt(run, store.label(''), undefined, () => store.list());
-    for (const path of store.links) report.add('CRL-011', store.label(path), 'it is a symbolic link or not a regular file');
-    return files;
-  }
+// The links that lead down from a year folder, a month folder or the Thing, as the paths they name in it.
+const inside = (doc, rel, pattern) => new Set(links(doc, rel).filter((href) => pattern.test(href)).map((href) => href.slice(2)));
+const linkedYears = (collection) => new Set([...inside(collection, 'child', /^\.\/year=\d{4}\/catalog\.json$/)].map((path) => path.split('/')[0]));
+const linkedMonths = (yearDoc, year) => new Set([...inside(yearDoc, 'child', /^\.\/month=\d{2}\/catalog\.json$/)].map((path) => `${year}/${path.split('/')[0]}`));
+
+const reportLinks = ({ report }, store, paths) => {
+  for (const path of paths) report.add('CRL-011', store.label(path), 'it is a symbolic link or not a regular file');
+};
+
+// Where the Thing is listed on the web, or undefined when nobody can ask for that.
+const placeOf = ({ report, options, spec }, store, collection) => {
   const label = store.label('');
-  if (!run.options.list) {
+  if (!options.list) {
     report.add('CRL-004', label, 'the listing is switched off');
     return undefined;
   }
-  const place = collection ? listingOf(store, collection, run.spec) : { reason: 'there is no Collection that names the store' };
-  if (place.reason) {
-    report.add('CRL-004', label, place.reason);
-    return undefined;
+  const place = collection ? listingOf(store, collection, spec) : { reason: 'there is no Collection that names the store' };
+  if (!place.reason) return place;
+  report.add('CRL-004', label, place.reason);
+  return undefined;
+};
+// The Collection was read from this folder a moment ago, so a listing without it is not a true one.
+const checkListing = (hasCollection) => {
+  if (!hasCollection) throw new Unread('the listing does not have the Collection that was just read');
+};
+
+// The objects of the Thing folder as path to size, or undefined when the store gives no listing.
+const listFiles = async (run, store, collection) => {
+  if (store.local) {
+    const files = await attempt(run, store.label(''), undefined, () => store.list());
+    reportLinks(run, store, store.links);
+    return files;
   }
-  return attempt(run, label, undefined, async () => {
+  const place = placeOf(run, store, collection);
+  if (!place) return undefined;
+  return attempt(run, store.label(''), undefined, async () => {
     const files = await listThing(store, place);
-    // The Collection was read from this folder a moment ago, so a listing without it is not a true one.
-    if (!files.has('collection.json')) throw new Unread('the listing does not have the Collection that was just read');
+    checkListing(files.has('collection.json'));
     run.places.push(place);
+    run.listed.add(store);
     return files;
   });
 };
@@ -150,10 +167,10 @@ const isDate = (y, m, d) => {
 };
 
 // Sorts the listed objects into Items and data files, and reports names that are not part of the layout.
-const sortFiles = ({ report, names }, store, files) => {
+const sortFiles = ({ report, names }, store, paths) => {
   const items = new Set();
   const data = new Set();
-  for (const path of files.keys()) {
+  for (const path of paths) {
     const label = store.label(path);
     const day = DAY.exec(path);
     if (day) {
@@ -170,49 +187,63 @@ const sortFiles = ({ report, names }, store, files) => {
   return { items, data };
 };
 
+// Reads the Catalog of a year or month folder. isLinked is undefined when the parent could not be read, and then nothing
+// is said about its link. hasItems says that the listing has File Items in the folder.
+const openCatalog = async (run, store, folder, isLinked, hasItems) => {
+  const { report, thing } = run;
+  const path = `${folder}/catalog.json`;
+  const doc = await readDocument(run, store, path, 'catalog');
+  if (doc === null) {
+    if (isLinked) report.add('LNK-001', store.label(path), 'its parent links it and it is not in the store');
+    else if (hasItems) report.add('LNK-003', store.label(path), 'the folder has File Items and no Catalog');
+    return undefined;
+  }
+  if (isLinked === false) report.add('LNK-003', store.label(path), 'its parent does not link it');
+  if (!doc) return undefined;
+  report.counts.catalogs += 1;
+  const id = `${thing}-${folder.match(/\d+/g).join('-')}`;
+  if (doc.id !== id) report.add('CAT-002', store.label(path), 'the id does not fit the folder', { expected: id, actual: doc.id ?? null });
+  return doc;
+};
+
+// The stems of the File Items that a month Catalog links.
+const linkedItems = ({ names }, monthDoc, month) => {
+  const mine = new Set();
+  for (const href of links(monthDoc, 'item')) {
+    const [, day, name] = /^\.\/(day=\d{2})\/([^/]+)$/.exec(href) ?? [];
+    if (day && names.test(name) && name.endsWith('.json')) mine.add(`${month}/${day}/${name.slice(0, -5)}`);
+  }
+  return mine;
+};
+
+// The links of a month Catalog against the listing. items has at least the Items of this month, and stems are those.
+const compareLinks = ({ report }, store, month, mine, items, stems) => {
+  for (const stem of mine) if (!items.has(stem)) report.add('LNK-001', store.label(`${stem}.json`), `${month}/catalog.json links it and it is not in the store`);
+  for (const stem of stems) if (!mine.has(stem)) report.add('LNK-002', store.label(`${stem}.json`), `${month}/catalog.json does not link it`);
+};
+
 // Walks the year and month Catalogs. Returns the stems the month Catalogs link.
 const walkCatalogs = async (run, store, collection, listed) => {
-  const { report, thing } = run;
   const linked = new Set();
   // Sorted into folders once, since a listing can have very many folders with very many files.
   const byMonth = Map.groupBy(listed?.items ?? [], (stem) => stem.split('/', 2).join('/'));
   const byYear = Map.groupBy(byMonth.keys(), (folder) => folder.split('/', 1)[0]);
-  // isLinked is undefined when the parent could not be read, and then nothing is said about its link.
-  const open = async (folder, isLinked, id) => {
-    const path = `${folder}/catalog.json`;
-    const doc = await readDocument(run, store, path, 'catalog');
-    if (doc === null) {
-      if (isLinked) report.add('LNK-001', store.label(path), 'its parent links it and it is not in the store');
-      else report.add('LNK-003', store.label(path), 'the folder has File Items and no Catalog');
-      return undefined;
-    }
-    if (isLinked === false) report.add('LNK-003', store.label(path), 'its parent does not link it');
-    if (!doc) return undefined;
-    report.counts.catalogs += 1;
-    if (doc.id !== id) report.add('CAT-002', store.label(path), 'the id does not fit the folder', { expected: id, actual: doc.id ?? null });
-    await checkMarkdown(run, store, `${folder}/`, doc);
+  const open = async (folder, isLinked) => {
+    const doc = await openCatalog(run, store, folder, isLinked, true);
+    if (doc) await checkMarkdown(run, store, `${folder}/`, doc);
     return doc;
   };
-  const inside = (doc, rel, pattern) => new Set(links(doc, rel).filter((href) => pattern.test(href)).map((href) => href.slice(2)));
 
-  const years = new Set([...inside(collection, 'child', /^\.\/year=\d{4}\/catalog\.json$/)].map((path) => path.split('/')[0]));
+  const years = linkedYears(collection);
   for (const year of [...new Set([...years, ...byYear.keys()])].sort()) {
-    const yearDoc = await open(year, collection ? years.has(year) : undefined, `${thing}-${year.slice(5)}`);
-    const months = new Set([...inside(yearDoc, 'child', /^\.\/month=\d{2}\/catalog\.json$/)].map((path) => `${year}/${path.split('/')[0]}`));
+    const yearDoc = await open(year, collection ? years.has(year) : undefined);
+    const months = linkedMonths(yearDoc, year);
     for (const month of [...new Set([...months, ...(byYear.get(year) ?? [])])].sort()) {
-      const monthDoc = await open(month, yearDoc ? months.has(month) : undefined, `${thing}-${year.slice(5)}-${month.slice(-2)}`);
+      const monthDoc = await open(month, yearDoc ? months.has(month) : undefined);
       if (!monthDoc) continue;
-      const mine = new Set();
-      for (const href of links(monthDoc, 'item')) {
-        const [, day, name] = /^\.\/(day=\d{2})\/([^/]+)$/.exec(href) ?? [];
-        if (day && run.names.test(name) && name.endsWith('.json')) mine.add(`${month}/${day}/${name.slice(0, -5)}`);
-      }
-      for (const stem of mine) {
-        linked.add(stem);
-        if (listed && !listed.items.has(stem)) report.add('LNK-001', store.label(`${stem}.json`), `${month}/catalog.json links it and it is not in the store`);
-      }
-      const unlinked = (byMonth.get(month) ?? []).filter((stem) => !mine.has(stem));
-      for (const stem of unlinked) report.add('LNK-002', store.label(`${stem}.json`), `${month}/catalog.json does not link it`);
+      const mine = linkedItems(run, monthDoc, month);
+      for (const stem of mine) linked.add(stem);
+      if (listed) compareLinks(run, store, month, mine, listed.items, byMonth.get(month) ?? []);
     }
   }
   return linked;
@@ -313,7 +344,7 @@ const checkExtent = ({ report, spec, collection, options }, store, pairs, listed
   if (!listed && micros(updated) > last.end) {
     report.add('LNK-005', label, `${last.stem}.json is the newest one a month Catalog links`, { expected: updated, actual: text(last.end) });
   }
-  if (!listed || options.maxFiles !== undefined) return;
+  if (!listed || options.maxFiles !== undefined || options.maxMonths !== undefined) return;
   const wide = [];
   if (micros(start) < first.start) wide.push(`it starts at ${show(start)}, the first File Item at ${text(first.start)}`);
   if (micros(updated) > last.end) wide.push(`updated is ${show(updated)}, the last File Item ends at ${text(last.end)}`);
@@ -353,6 +384,270 @@ const checkSeries = ({ report, spec, collection }, store, pairs) => {
   if (want !== digest) report.add('COL-008', store.label('collection.json'), `the newest file is ${newest.facts.path}`, { expected: want, actual: digest });
 };
 
+// The files that were read against the Collection and against each other.
+// latest is the Collection for the extent, which can be a newer one than that of the run.
+const checkPairs = async (run, store, pairs, listed, latest = run.collection) => {
+  pairs.sort((a, b) => (a.stem < b.stem ? -1 : 1));
+  if (run.collection) await attempt(run, store.label('collection.json'), undefined, () => checkExtent({ ...run, collection: latest }, store, pairs, listed));
+  await attempt(run, store.label(''), undefined, () => checkSeries(run, store, pairs));
+};
+
+// The newest months of a Thing, for maxMonths
+
+const YEAR_FOLDER = /^year=\d{4}$/;
+const MONTH_FOLDER = /^year=\d{4}\/month=(?:0[1-9]|1[0-2])$/;
+// The profile makes a year link for each year of a Thing, also for one with no file. So some years can give no month. After
+// this many the walk stops, since each one costs a read and a Collection can link thousands.
+const EMPTY_YEARS = 10;
+// How many folders that are no year and no month are looked into, each one with one page of the listing.
+const OTHER_FOLDERS = 10;
+const newestFirst = (folders, pattern) => [...folders].filter((name) => pattern.test(name)).sort().reverse();
+const plural = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
+
+// Shows the listing of a local folder as levels, in the form that listLevel and listMonth give. Sorted into folders once.
+const levelsOf = (paths) => {
+  const folderOf = (path, depth) => (path.split('/', depth + 1).length > depth ? path.split('/', depth).join('/') : undefined);
+  const years = Map.groupBy(paths, (path) => folderOf(path, 1));
+  const months = Map.groupBy(paths, (path) => folderOf(path, 2));
+  const names = (found) => [...new Set(found)].filter((name) => name !== undefined);
+  return {
+    level: (path) => (path === '' ? { files: years.get(undefined) ?? [], folders: names(years.keys()) }
+      : { files: years.get(path.slice(0, -1)).filter((name) => folderOf(name, 2) === undefined), folders: names(years.get(path.slice(0, -1)).map((name) => folderOf(name, 2))) }),
+    month: (path) => months.get(path.slice(0, -1)),
+    other: (path) => ({ files: years.get(path.slice(0, -1)) ?? months.get(path.slice(0, -1)), cut: false }),
+  };
+};
+
+// Reads the Collection again while the board may write. When it is gone, nothing is known about the one there was.
+const readAgain = async (run, store) => {
+  const doc = await readDocument(run, store, 'collection.json', 'collection');
+  if (doc === null) run.report.add('CRL-001', store.label('collection.json'), 'it was read before and is gone now');
+  return doc ?? run.collection;
+};
+
+// Walks from the newest month back and stops after maxMonths. start finds the newest month and gives the names at the top
+// of the Thing, or undefined with no listing. finish reads the data files month by month and after them all that only the
+// host writes, so a slow Catalog or guide never takes the time of the newest files. run can change between the two.
+const newestMonths = (run, store) => {
+  const { report, options } = run;
+  const here = store.label('');
+  // Each year as { folder, months, names, opened, doc, linked } and each month as { folder, year, listed, opened, doc, mine }.
+  // names has all folders of a listed year. listed has the Items and data files of a listed month.
+  const years = [];
+  const months = [];
+  const guides = [];
+  const others = [];
+  const left = { months: 0, years: 0, links: 0 };
+  // The years that the Collection linked before anything was listed. A later link can be newer than the listing.
+  const linkedBefore = linkedYears(run.collection);
+  let view;
+  let top;
+  let step;
+
+  // The years that the Collection links, sorted out once for each Collection that was read.
+  let known = {};
+  const yearLinks = () => {
+    if (known.of !== run.collection || !known.years) known = { of: run.collection, years: linkedYears(run.collection) };
+    return known.years;
+  };
+  // Asks the listing for one part. After one failure the Catalogs lead on, and nothing asks it again.
+  const ask = async (work) => {
+    if (!view) return undefined;
+    const found = await attempt(run, here, undefined, () => work(view));
+    if (found === undefined) view = undefined;
+    return found;
+  };
+  // Reports the files that are out of place in one level, and keeps the folders that are for later.
+  const checkLevel = ({ files, folders }, pattern) => {
+    sortFiles(run, store, files);
+    for (const name of folders) if (!pattern.test(name)) others.push(name);
+  };
+  // Looks into the folders that are no year and no month, since a data file can be there. What is not looked at makes the
+  // run incomplete.
+  const checkOthers = async () => {
+    const most = store.local ? others.length : OTHER_FOLDERS;
+    for (const folder of others.slice(0, most)) {
+      const found = await ask((v) => v.other(`${folder}/`));
+      if (!found) return;
+      sortFiles(run, store, found.files);
+      if (found.cut) report.add('CRL-008', store.label(`${folder}/`), 'the folder is no year and no month and has more than one page of files, so only the first page was looked at');
+    }
+    if (others.length > most) report.add('CRL-008', store.label(`${others[most]}/`), `it is the first of ${others.length - most} folders that are no year and no month and were not looked into`);
+  };
+  const open = async (at, isLinked, hasItems) => {
+    at.opened = true;
+    at.doc = await openCatalog(run, store, at.folder, isLinked, hasItems);
+    if (at.doc) guides.push(at);
+  };
+  const openYear = async (year) => {
+    if (year.opened) return;
+    await open(year, run.collection ? yearLinks().has(year.folder) : undefined, year.months.some((m) => m.listed?.items.size > 0));
+    const linked = [...linkedMonths(year.doc, year.folder)];
+    year.linked = new Set(linked.filter((name) => MONTH_FOLDER.test(name)));
+    // With a listing the other names are compared with it.
+    if (!year.names) left.links += linked.length - year.linked.size;
+  };
+  const openMonth = async (month) => {
+    if (month.opened) return;
+    await openYear(month.year);
+    const isLinked = month.year.doc ? month.year.linked.has(month.folder) : undefined;
+    // Nothing leads to a Catalog that no document links in a folder with no File Item.
+    if (month.listed && !isLinked && month.listed.items.size === 0) return;
+    await open(month, isLinked, month.listed?.items.size > 0);
+    month.mine = linkedItems(run, month.doc, month.folder);
+  };
+
+  // The months from the newest on, each with its listing. It reads no more than the next month needs.
+  const walk = async function* walk() {
+    const found = await ask((v) => v.level(''));
+    if (found) {
+      checkLevel(found, YEAR_FOLDER);
+      top = new Set(found.files);
+    }
+    const folders = newestFirst(found ? found.folders : yearLinks(), YEAR_FOLDER);
+    let empty = 0;
+    for (const [i, folder] of folders.entries()) {
+      const year = { folder, months: [] };
+      years.push(year);
+      const level = await ask((v) => v.level(`${folder}/`));
+      if (level) {
+        checkLevel(level, MONTH_FOLDER);
+        year.names = new Set(level.folders);
+      } else await openYear(year);
+      const inYear = newestFirst(level ? level.folders : year.linked, MONTH_FOLDER);
+      if (inYear.length === 0) empty += 1;
+      for (const [j, name] of inYear.entries()) {
+        const month = { folder: name, year };
+        const paths = await ask((v) => v.month(`${name}/`));
+        if (paths) month.listed = sortFiles(run, store, paths);
+        months.push(month);
+        year.months.push(month);
+        const last = months.length === options.maxMonths;
+        if (last) Object.assign(left, { months: inYear.length - j - 1, years: folders.length - i - 1 });
+        yield month;
+        if (last) return;
+      }
+      if (empty === EMPTY_YEARS && i + 1 < folders.length) {
+        left.years = folders.length - i - 1;
+        left.limit = true;
+        report.add('CRL-008', here, `${empty} years have no month, so ${plural(left.years, 'older year')} were not looked at`);
+        return;
+      }
+    }
+  };
+  const steps = walk();
+
+  // Whether a path is older than the last month that was checked. Nothing is said about those.
+  const isLeftOut = (path) => {
+    if (left.months + left.years === 0) return false;
+    const oldest = months.at(-1)?.folder ?? years.at(-1).folder;
+    const [name] = /^year=\d{4}(?:\/month=\d{2})?(?=\/|$)/.exec(path) ?? [];
+    return name !== undefined && name < oldest.slice(0, name.length);
+  };
+  // With a listing a Catalog of a folder that is not in it is gone, and no read is needed to know that. A local folder
+  // that is a symbolic link is not in it either, and nobody knows what is behind it.
+  const checkGone = (linked, names) => {
+    const hidden = new Set(store.links);
+    for (const folder of linked) if (!names.has(folder) && !hidden.has(folder) && !isLeftOut(folder)) report.add('LNK-001', store.label(`${folder}/catalog.json`), 'its parent links it and it is not in the store');
+  };
+
+  // What only the host writes, the Catalogs first and then the guides.
+  const checkHost = async () => {
+    if (top) checkGone(linkedBefore, new Set(years.map(({ folder }) => folder)));
+    for (const year of years) {
+      if (yearLinks().has(year.folder) || year.months.some((m) => m.listed?.items.size > 0)) await openYear(year);
+      if (year.names && year.doc) {
+        const linked = linkedMonths(year.doc, year.folder);
+        checkGone(linked, year.names);
+        for (const name of linked) if (year.names.has(name) && !MONTH_FOLDER.test(name)) left.links += 1;
+      }
+      for (const month of year.months) {
+        await openMonth(month);
+        if (month.doc && month.listed) compareLinks(run, store, month.folder, month.mine, month.listed.items, month.listed.items);
+      }
+    }
+    for (const { folder, doc } of guides.sort((a, b) => (a.folder < b.folder ? 1 : -1))) await checkMarkdown(run, store, `${folder}/`, doc);
+  };
+
+  const start = async () => {
+    if (store.local) {
+      const files = await attempt(run, here, undefined, () => store.list());
+      view = files && levelsOf([...files.keys()]);
+    } else {
+      const place = placeOf(run, store, run.collection);
+      view = place && {
+        level: async (path) => {
+          const found = await listLevel(store, place, path);
+          if (path === '') {
+            checkListing(found.files.includes('collection.json'));
+            run.places.push(place);
+          }
+          return found;
+        },
+        month: (path) => listMonth(store, place, path),
+        other: (path) => listOther(store, place, path),
+      };
+    }
+    step = await steps.next();
+    return top;
+  };
+
+  const finish = async () => {
+    const hint = { bytes: 8192, seen: false };
+    const pairs = [];
+    let chosen = 0;
+    let total = 0;
+    let compared = false;
+    const room = () => (options.maxFiles ?? Infinity) - chosen;
+    try {
+      const compare = async () => {
+        if (compared) return;
+        compared = true;
+        // The Collection was read after the listing of the first month. A board can upload before the later ones too. Only
+        // the extent has to cover their files. For all else a newer Collection does not fit what was listed and read.
+        const latest = top && !store.local && run.collection && months.length > 1 ? await readAgain(run, store) : run.collection;
+        await checkPairs(run, store, pairs, Boolean(months[0]?.listed), latest);
+      };
+      for (; !step.done; step = await steps.next()) {
+        const month = step.value;
+        if (!month.listed) await openMonth(month);
+        const { listed, mine = new Set() } = month;
+        const stems = [...(listed ? new Set([...listed.items, ...listed.data]) : mine)].sort();
+        total += stems.length;
+        const newest = stems.slice(Math.max(0, stems.length - room()));
+        chosen += newest.length;
+        await pool(newest, options.concurrency, async (stem) => { pairs.push(await checkPair(run, store, stem, { listed, linked: mine, hint })); });
+        // At once when no more files are read, since the time can end in the next month.
+        if (room() === 0) await compare();
+      }
+      if (total === 0) report.add('CRL-009', here, view ? 'the months that were checked have no data file and no File Item' : 'no Catalog of the months that were checked links a File Item, and there is no listing');
+      await compare();
+      await checkOthers();
+      if (view) run.listed.add(store);
+      await checkHost();
+    } finally {
+      if (store.local) reportLinks(run, store, store.links.filter((path) => !isLeftOut(path)));
+      if (chosen < total) report.add('CRL-003', here, `the newest ${chosen} of ${total} files of the months that were checked`);
+      if (left.months + (left.limit ? 0 : left.years) + left.links > 0) {
+        const covered = months.length === 0 ? 'no month' : `the newest ${plural(months.length, 'month')}, ${months[0].folder} back to ${months.at(-1).folder}`;
+        const parts = [
+          left.months > 0 && `${plural(left.months, 'older month')} of ${years.at(-1).folder}`,
+          left.years > 0 && !left.limit && `${plural(left.years, 'older year')} whose months were not counted`,
+          left.links > 0 && `${plural(left.links, 'link')} of a year Catalog to a name that is no month`,
+        ].filter(Boolean);
+        report.add('CRL-012', here, `${covered}. Left out are ${parts.join(' and ')}`);
+      }
+    }
+  };
+  return { start, finish };
+};
+
+// The name of the thumbnail beside a Collection.
+const pictureOf = (collection) => {
+  const picture = collection?.assets?.thumbnail?.href;
+  return typeof picture === 'string' && /^\.\/[A-Za-z0-9._-]+$/.test(picture) ? picture.slice(2) : undefined;
+};
+
 // store is rooted at the Thing folder. Returns the Collection, or null when it is missing.
 export const checkThing = async (parent, store, thing) => {
   const { report, options } = parent;
@@ -360,25 +655,34 @@ export const checkThing = async (parent, store, thing) => {
   const label = store.label('collection.json');
   let collection = await readDocument(parent, store, 'collection.json', 'collection');
   if (collection === null) report.add('LNK-001', label, 'the Thing has no Collection');
-  const files = await listFiles(parent, store, collection);
+  const run = { ...parent, thing: thing ?? collection?.id, collection: collection ?? undefined };
+  // Before the listing, which can already have a finding about it.
+  if (pictureOf(collection)) report.pictures.add(store.label(pictureOf(collection)));
+  const newest = options.maxMonths === undefined ? undefined : newestMonths(run, store);
+  const files = newest ? await newest.start() : await listFiles(run, store, collection);
   // A board can upload while this runs. A Collection read after the listing covers every listed file.
-  if (files && !store.local && collection) collection = await readDocument(parent, store, 'collection.json', 'collection') ?? collection;
-  const id = thing ?? collection?.id;
-  const run = { ...parent, thing: id, collection: collection ?? undefined };
+  if (files && !store.local && collection) {
+    collection = newest ? await readAgain(run, store) : await readDocument(run, store, 'collection.json', 'collection') ?? collection;
+    Object.assign(run, { thing: thing ?? collection.id, collection });
+  }
+  const id = run.thing;
   if (collection) {
     if (collection.id !== id) report.add('COL-002', label, 'the id does not fit the folder', { expected: id, actual: collection.id ?? null });
     const glob = collection['partition:glob'];
     if (typeof glob !== 'string' || !glob.includes(`/thing=${show(id)}/`)) report.add('COL-007', label, show(glob, 300), { expected: `thing=${show(id)}` });
     await checkMarkdown(run, store, '', collection);
-    const picture = collection.assets?.thumbnail?.href;
-    const name = typeof picture === 'string' && /^\.\/[A-Za-z0-9._-]+$/.test(picture) ? picture.slice(2) : undefined;
+    const name = pictureOf(collection);
     if (name) {
       const found = files ? files.has(name) : await attempt(run, store.label(name), undefined, async () => (await store.tail(name, 16)) !== null);
       if (found === false) report.add('FIL-001', store.label(name), 'the Collection names it and it is not in the store');
     }
   }
 
-  const listed = files && sortFiles(run, store, files);
+  if (newest) {
+    await newest.finish();
+    return collection;
+  }
+  const listed = files && sortFiles(run, store, files.keys());
   const linked = await walkCatalogs(run, store, collection, listed);
   const stems = [...(listed ? new Set([...listed.items, ...listed.data]) : linked)].sort();
   if (stems.length === 0) report.add('CRL-009', store.label(''), listed ? 'the folder has no data file and no File Item' : 'no month Catalog links a File Item, and there is no listing');
@@ -387,8 +691,6 @@ export const checkThing = async (parent, store, thing) => {
   const hint = { bytes: 8192, seen: false };
   const pairs = [];
   await pool(chosen, options.concurrency, async (stem) => { pairs.push(await checkPair(run, store, stem, { listed, linked, hint })); });
-  pairs.sort((a, b) => (a.stem < b.stem ? -1 : 1));
-  if (collection) await attempt(run, label, undefined, () => checkExtent(run, store, pairs, listed));
-  await attempt(run, store.label(''), undefined, () => checkSeries(run, store, pairs));
+  await checkPairs(run, store, pairs, listed);
   return collection;
 };

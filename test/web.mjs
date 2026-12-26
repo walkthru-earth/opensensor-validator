@@ -24,8 +24,10 @@ export const server = (store, { list = true, range = true, pageSize = 7, special
       const prefix = url.searchParams.get('prefix');
       const keys = store.files().map((path) => PREFIX + path).filter((key) => key.startsWith(prefix));
       if (url.searchParams.has('delimiter')) {
-        const folders = [...new Set(keys.map((key) => key.slice(prefix.length)).filter((key) => key.includes('/')).map((key) => key.split('/')[0]))];
-        return new Response(`<ListBucketResult><IsTruncated>false</IsTruncated>${folders.map((f) => `<CommonPrefixes><Prefix>${prefix}${f}/</Prefix></CommonPrefixes>`).join('')}</ListBucketResult>`);
+        const names = keys.map((key) => key.slice(prefix.length));
+        const folders = [...new Set(names.filter((key) => key.includes('/')).map((key) => key.split('/')[0]))];
+        const files = names.filter((key) => !key.includes('/'));
+        return new Response(`<ListBucketResult><IsTruncated>false</IsTruncated>${files.map((f) => `<Contents><Key>${prefix}${f}</Key><Size>1</Size></Contents>`).join('')}${folders.map((f) => `<CommonPrefixes><Prefix>${prefix}${f}/</Prefix></CommonPrefixes>`).join('')}</ListBucketResult>`);
       }
       const from = Number(url.searchParams.get('continuation-token') ?? 0);
       const page = keys.slice(from, from + pageSize).map((key) => `<Contents><Key>${key}</Key><Size>${store.read(key.slice(PREFIX.length)).length}</Size></Contents>`);

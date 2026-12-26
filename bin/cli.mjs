@@ -15,6 +15,8 @@ The target is a store, a Thing folder, or its catalog.json or collection.json.
   --all                print every finding, not three of each rule
   --max-files <n>      check only the newest n files of each Thing. The report
                        then says that it is partial
+  --max-months <n>     check only the newest n months of each Thing, and read
+                       nothing of the older ones. The report is then partial too
   --severity <r=s>     give a rule another severity, such as OST-FIL-001=warning,
                        can be given again. A rule cannot be switched off
   --no-list            do not ask the store for a listing
@@ -38,7 +40,7 @@ const main = async () => {
       allowPositionals: true,
       options: {
         mode: { type: 'string' }, json: { type: 'boolean' }, output: { type: 'string' }, all: { type: 'boolean' },
-        'max-files': { type: 'string' }, 'no-list': { type: 'boolean' }, severity: { type: 'string', multiple: true }, 'allow-host': { type: 'string', multiple: true },
+        'max-files': { type: 'string' }, 'max-months': { type: 'string' }, 'no-list': { type: 'boolean' }, severity: { type: 'string', multiple: true }, 'allow-host': { type: 'string', multiple: true },
         concurrency: { type: 'string' }, timeout: { type: 'string' }, 'max-seconds': { type: 'string' }, 'max-bytes': { type: 'string' },
         rules: { type: 'boolean' }, version: { type: 'boolean' }, help: { type: 'boolean' },
       },
@@ -70,6 +72,7 @@ const main = async () => {
     severity,
     list: !values['no-list'],
     maxFiles: number('max-files'),
+    maxMonths: number('max-months'),
     allowHosts: values['allow-host'],
     limits: Object.fromEntries(Object.entries(limits).filter(([, value]) => value !== undefined)),
   });

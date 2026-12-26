@@ -24,7 +24,7 @@
     },
     "target": { "type": "string" },
     "mode": { "enum": ["json", "header", "deep"] },
-    "listing": { "description": "Whether the objects of the store could be listed. Without it, files that no Catalog links stay unseen.", "type": "boolean" },
+    "listing": { "description": "Whether every Thing that was checked could be listed. When it is false, files that no Catalog links can stay unseen. With maxMonths it speaks of the months that were checked.", "type": "boolean" },
     "started": { "type": "string", "format": "date-time" },
     "duration_ms": { "$ref": "#/definitions/count" },
     "transfer": {
@@ -38,7 +38,7 @@
       "enum": ["pass", "fail", "incomplete"]
     },
     "complete": { "description": "False when a read failed, a limit was met, a check stopped, or there was nothing to check.", "type": "boolean" },
-    "partial": { "description": "True when maxFiles left older files out. The result then speaks of the newest files only.", "type": "boolean" },
+    "partial": { "description": "True when maxFiles left older files out or maxMonths older months. The result then speaks of the newest ones only.", "type": "boolean" },
     "severity_changes": {
       "description": "The rules whose severity the caller changed for this run, also those with no finding. Empty for a run with the default severities.",
       "type": "object",
@@ -66,13 +66,18 @@
       }
     },
     "findings_left_out": {
-      "description": "How many findings of a rule are not in findings, since the report holds at most 1000 of one rule. summary and result count them all.",
+      "description": "How many findings of a rule are not in findings, by the kind of document they are about, since the report holds at most 1000 of one rule and kind. host is a Catalog, its guides or items.parquet, thumbnail is the picture that a Collection names, and board is everything else, also the two guides of the root Catalog. summary and result count them all.",
       "type": "object",
       "propertyNames": { "$ref": "#/definitions/rule" },
-      "additionalProperties": { "$ref": "#/definitions/count" }
+      "additionalProperties": {
+        "type": "object",
+        "minProperties": 1,
+        "additionalProperties": false,
+        "properties": { "host": { "$ref": "#/definitions/count" }, "board": { "$ref": "#/definitions/count" }, "thumbnail": { "$ref": "#/definitions/count" } }
+      }
     },
     "findings": {
-      "description": "Errors first, then by rule and path. A rule gives at most one finding for one path, and at most 1000 in all.",
+      "description": "Errors first, then by rule and path. A rule gives at most one finding for one path, and at most 1000 for one kind of document.",
       "type": "array",
       "items": {
         "type": "object",

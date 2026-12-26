@@ -1,9 +1,13 @@
 // Collects findings and gives the report. Text of a store is hostile, so control characters never reach the output.
-import { INCOMPLETE, PREFIX, RULES, SEVERITIES } from './rules.mjs';
+import { INCOMPLETE, PARTIAL, PREFIX, RULES, SEVERITIES } from './rules.mjs';
 
 const MAX_TEXT = 600;
-// The findings of one rule that a report holds. The others are counted.
+// The findings of one rule and one kind of document that a report holds. The others are counted.
 const MAX_FINDINGS = 1000;
+// What the catalog host writes, by its path in the folder of a Thing or of the store. PROFILE.md has the table.
+const HOST = /^(catalog\.json|items\.parquet|year=\d{4}\/(month=\d{2}\/)?(catalog\.json|README\.md|AGENTS\.md))$/;
+// The folder of a Thing, on this host or on another one.
+const THING = /^(?:https:\/\/.*?\/)?thing=[0-9a-f-]{36}\//;
 // C0 and C1 controls, line separators and the marks that change the text direction.
 const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]+/g;
 export const clean = (value) => {
@@ -53,10 +57,24 @@ export class Report {
   // severities maps a rule id to the severity the caller gave it, checked by severitiesOf.
   constructor(severities = new Map()) { this.#severities = severities; }
 
+  // The labels of the thumbnails, which only their Collections name.
+  pictures = new Set();
+
+  // How many findings each kind of document has, by rule.
+  #kinds = new Map();
+
+  // The kind of a document, so that very many findings about one kind never hide one about another. host is what the
+  // catalog host writes. board is all else, so also a file nobody knows, a finding about a whole Thing and the two guides
+  // of the root, whose names are those of a Collection.
+  #kindOf(path) {
+    if (HOST.test(path.replace(THING, ''))) return 'host';
+    return this.pictures.has(path) ? 'thumbnail' : 'board';
+  }
+
   counts = { things: 0, catalogs: 0, items: 0, data_files: 0, rows: 0 };
 
   // One finding per rule and path. The first one stays, so deep mode does not repeat what header mode said.
-  // Above MAX_FINDINGS of one rule only the count grows. finish takes every number and the result from the counts.
+  // Above MAX_FINDINGS of one rule and kind only the count grows. finish takes every number and the result from the counts.
   add(name, path, message, { expected, actual } = {}) {
     const rule = RULES.get(`${PREFIX}-${name}`);
     if (!rule) throw new Error(`no rule ${name}`);
@@ -64,7 +82,11 @@ export class Report {
     const seen = this.#seen.get(rule.id);
     if (seen.has(path)) return;
     seen.add(path);
-    if (seen.size > MAX_FINDINGS) return;
+    if (!this.#kinds.has(rule.id)) this.#kinds.set(rule.id, {});
+    const kinds = this.#kinds.get(rule.id);
+    const kind = this.#kindOf(path);
+    kinds[kind] = (kinds[kind] ?? 0) + 1;
+    if (kinds[kind] > MAX_FINDINGS) return;
     this.#findings.push({
       rule: rule.id,
       severity: this.#severities.get(rule.id) ?? rule.severity,
@@ -73,6 +95,12 @@ export class Report {
       ...(expected === undefined ? {} : { expected: plain(expected) }),
       ...(actual === undefined ? {} : { actual: plain(actual) }),
     });
+  }
+
+  // The findings above the limit, by rule and kind.
+  #leftOut(rules) {
+    const more = rules.map(({ id }) => [id, Object.entries(this.#kinds.get(id)).filter(([, total]) => total > MAX_FINDINGS).map(([kind, total]) => [kind, total - MAX_FINDINGS])]);
+    return Object.fromEntries(more.filter(([, kinds]) => kinds.length > 0).map(([id, kinds]) => [id, Object.fromEntries(kinds)]));
   }
 
   finish(facts) {
@@ -89,18 +117,19 @@ export class Report {
       ...facts,
       result: faults ? 'fail' : complete ? 'pass' : 'incomplete',
       complete,
-      partial: this.#seen.has(`${PREFIX}-CRL-003`),
+      partial: PARTIAL.some((id) => this.#seen.has(id)),
       // Every change of the caller, also of a rule with no finding, so a reader sees what the result rests on.
       severity_changes: Object.fromEntries([...this.#severities].sort(([a], [b]) => text(a, b))
         .map(([id, used]) => [id, { default: RULES.get(id).severity, used }])),
       counts: this.counts,
       summary: { error: count('error'), warning: count('warning'), info: count('info'), by_rule: Object.fromEntries(rules.map(({ id, total }) => [id, total])) },
-      findings_left_out: Object.fromEntries(rules.filter(({ total }) => total > MAX_FINDINGS).map(({ id, total }) => [id, total - MAX_FINDINGS])),
+      findings_left_out: this.#leftOut(rules),
       findings,
     };
   }
 }
 
+const MONTHS_ONLY = `${PREFIX}-CRL-012`;
 export const exitCodeOf = (report) => ({ pass: 0, fail: 1, incomplete: 2 })[report.result];
 
 const size = (bytes) => (bytes < 1e4 ? `${bytes} bytes` : bytes < 1e6 ? `${(bytes / 1e3).toFixed(1)} kB` : `${(bytes / 1e6).toFixed(2)} MB`);
@@ -128,7 +157,8 @@ export const textOf = (report, { all = false, examples = 3 } = {}) => {
   lines.push(`${transfer.requests} reads, ${size(transfer.bytes)}, ${(report.duration_ms / 1000).toFixed(1)} s`);
   const changes = Object.entries(report.severity_changes).map(([id, { default: old, used }]) => `${id} from ${old} to ${used}`);
   if (changes.length > 0) lines.push(`severity changed by the caller, ${changes.join(', ')}`);
-  if (report.partial) lines.push('PARTIAL, only the newest files were checked, so the result says nothing about the others');
+  const newest = Object.hasOwn(summary.by_rule, MONTHS_ONLY) ? 'months' : 'files';
+  if (report.partial) lines.push(`PARTIAL, only the newest ${newest} were checked, so the result says nothing about the others`);
   lines.push(`${report.result.toUpperCase()}${report.partial ? ' of a part' : ''}, ${summary.error} errors, ${summary.warning} warnings, ${summary.info} infos`);
   return `${lines.join('\n')}\n`;
 };
