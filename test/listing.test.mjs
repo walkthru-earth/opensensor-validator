@@ -661,6 +661,40 @@ test('the Things beside a linked one in a folder with another escape are not tho
   assert.ok(!newRules(report).includes('NAM-003'));
 });
 
+test('an unlinked Thing is found below a root whose address has escapes', async (t) => {
+  for (const key of ['x y', 'x#y', 'x+y', 'x=y', 'x%23y']) {
+    const store = new Copy(t);
+    store.json('catalog.json', (d) => { d.links = d.links.filter((l) => !l.href.includes(CORES3)); });
+    const { fetcher, lists } = host({ [key]: store });
+    for (const maxMonths of [undefined, 1]) {
+      lists.length = 0;
+      const report = await validate(`${HOST}/walkthru-earth/${encodeURIComponent(key)}/`, { fetcher, limits, maxMonths });
+      const unlinked = report.findings.filter((f) => f.rule === 'OST-LNK-004').map((f) => f.path);
+      const name = `${key} ${maxMonths}`;
+      assert.deepEqual([unlinked, report.counts.things, report.listing], [[`${CORES3}/`], 2, true], name);
+      assert.ok(!newRules(report).includes('CRL-004'), name);
+      assert.equal(lists.filter((prefix) => prefix === `${key}/`).length, 1, name);
+    }
+  }
+});
+
+test('a root below a broken escape is not listed and does not stop the check', async (t) => {
+  const store = new Copy(t);
+  const { fetcher, lists } = host({ x: store });
+  const root = JSON.parse(store.read('catalog.json'));
+  root.links = [{ rel: 'child', href: `${HOST}/walkthru-earth/x/${EPAPER}/collection.json`, type: 'application/json', title: 'x' }];
+  const base = `${HOST}/walkthru-earth/%E0%A4/root/`;
+  const report = await validate(base, {
+    limits,
+    fetcher: async (href, options) => {
+      if (!href.startsWith(base)) return fetcher(href, options);
+      return href === `${base}catalog.json` ? new Response(JSON.stringify(root)) : new Response('', { status: 404 });
+    },
+  });
+  assert.deepEqual([report.counts.things, report.listing, lists], [1, true, [`x/${EPAPER}/`]]);
+  assert.ok(!newRules(report).includes('CRL-010'));
+});
+
 test('a root in another bucket gives no Things, whatever the folder is called', async () => {
   const store = { base: 'https://data.example.org/c/', request: () => assert.fail('it asked for a listing') };
   assert.deepEqual(await listThings(store, { bucketUrl: 'https://data.example.org/b', folder: 'undefined/thing=1/' }), []);

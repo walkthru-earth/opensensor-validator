@@ -105,7 +105,7 @@ const checkRoot = async (run, store) => {
   if (!store.local && run.places.length > 0 && store.child(run.places[0].folder.split('/').at(-2)).base.startsWith(store.base)) {
     const [place] = run.places;
     const here = decoded(store.base, decodeURI);
-    const listsRoot = here !== undefined && `${place.bucketUrl}/${place.folder}`.startsWith(here);
+    const listsRoot = here !== undefined;
     if (listsRoot) present = await attempt(run, store.label(''), undefined, () => listThings(store, place)) ?? [];
   }
   for (const folder of present.filter((name) => !linked.has(name)).sort()) {

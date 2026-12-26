@@ -17,8 +17,9 @@ What a caller sees. The pinned commit of stac-opensensor is in `spec.json`.
 - A listing is used only when `partition:glob` names the S3 key of the folder that the address reads. Before, a glob with
   `x%23y` fitted the address `x%23y`, which reads the folder `x#y`, so the listing of another folder was used. Such a Thing
   now gives `OST-CRL-004`. The glob `x#y` fits that address now, and `thing=` fits `thing%3D`, so these get a listing that
-  they did not get before. An address with `%2F` inside the key gets none. The Things beside a linked one are no longer
-  taken for those of a root in a folder with another escape.
+  they did not get before. An address with `%2F` inside the key gets none. A root in such a folder
+  is listed too, so a Thing that it does not link gives `OST-LNK-004`. The Things beside a linked one are no longer taken
+  for those of a root in a folder with another escape.
 
 ## v0.2.0
 
