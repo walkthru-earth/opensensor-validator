@@ -29,11 +29,16 @@ The commit of stac-opensensor, the exports and the needed Node version are those
 - A linked document that is not in the listing is read before it is `OST-LNK-001`, for the newest 20 of each Thing. A
   document that is there by then is no fault any more. A File Item is checked with its data file. A Catalog gives
   `OST-CRL-008` and an incomplete run, since what belongs to it is not looked for.
+- A File Item that is found this way, cannot be used and has no data file gives `OST-CRL-008` for that file, and `complete`
+  is false. The result is still `fail` when the Item is broken.
 - A data file with no File Item in the listing gives `OST-PAR-002` only after the Item was asked for.
 - When a file came during the run, the Collection is read again. The extent has to fit the newer one, and `OST-COL-008`
   comes only when neither of the two names the template of the newest file.
-- These reads cost requests only when something is not in the listing. The first kind is at most 20 for each Thing. The
-  second is one for each such data file.
+- These reads cost requests only when something is not in the listing. The first kind is at most 20
+  documents for each Thing. Each File Item among them also costs the read of its data file, in json mode too, and then the
+  Collection is read once more. So 20 late Items cost about 41 requests more, and a large footer can need a second read.
+  The second kind is one request for each such data file. When the Item is there, the Collection is read once more, and
+  its month Catalog can be too.
 - A dead link on a store that answers 403 for a missing object gives `OST-CRL-001` and `incomplete`. With a listing it was
   `OST-LNK-001` and `fail`.
 - Deep mode compares the CRC of a page, when the page has one, and the number of values that the footer gives for a column
