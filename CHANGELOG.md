@@ -24,11 +24,14 @@ descriptions in `report.schema.json` have new text.
   removed the files with a wrong date. Its Catalogs and names are now checked as without the two options, so a fault in them
   is seen. Without a listing nothing changes.
 - Such a folder keeps `OST-NAM-004` and `partial` when its Catalog still links a removed File Item and the read of that one
-  fails, also with the 403 that some stores answer for a missing object. `OST-CRL-001` then names the File Item.
+  fails, also with the 403 that some stores answer for a missing object. `OST-CRL-001` then names the File Item,
+  so a store that gave `pass` in v0.3.0 can give `incomplete`. The text of `OST-NAM-004` then says how many linked File Items
+  could not be read, and no longer that the folder has files.
 - `OST-SER-004` and `OST-COL-008` are judged as usual when such folders are all that is after the time of the run.
-- With `maxMonths` this costs at most 10 listing requests for each Thing, one for each folder of the future. At most 20
-  Catalogs of such folders are checked for each Thing on the web. A folder that is over a limit, whose listing fails or that
-  has more than one page of files keeps `OST-NAM-004`.
+- The check of such folders costs more reads. With `maxMonths` at most 10 folders of the future are listed for each Thing on
+  the web, and a listing that fails is tried again like any other read. With either option their Catalogs and guides are
+  read too, for each Thing on the web at most 20 Catalogs and the two guides of each one. A folder that is over a limit,
+  whose listing fails or that has more than one page of files keeps `OST-NAM-004`.
 
 ## v0.3.0
 
