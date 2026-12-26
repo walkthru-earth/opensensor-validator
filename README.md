@@ -94,7 +94,10 @@ gives no answer, also when a store says 403 for a missing object. These findings
 
 - `OST-CRL-001` on a File Item that a month Catalog links, and on the data file of such an Item.
 - `OST-CRL-001` on the File Item of a listed data file.
-- The `OST-CRL-008` that names the first of the linked documents that were not read.
+- `OST-CRL-001` on a year or month Catalog that its parent links. It has no field when the link is known to be newer than
+  the listing. That is a year that the Collection links only since then, and a month of a year Catalog that is not in the
+  listing itself. A Catalog that no document links has no field either.
+- The `OST-CRL-008` that names the first of the linked documents that were not read. It can be such a Catalog too.
 
 A finding without it says nothing about the listing. There is none without a listing, when a part of the listing of the
 Thing failed or met a limit, or when the run stopped before all of it was read. With `--max-months` a full listing is that
