@@ -76,8 +76,17 @@ A fault wins, so a run with a fault and a failed read gives 1. `complete` in the
 `--max-files` checks only the newest files of each Thing. The report then has `partial: true`, the finding `OST-CRL-003`
 and, as text, `PASS of a part`. Look at `partial` before you call a store good.
 
-The report holds at most 1000 findings of one rule. `findings_left_out` says how many more there are of which rule. The
-counts in `summary` and the result take in all of them, so use those and not the length of `findings`.
+`--max-months` checks only the newest months of each Thing, so a run costs the same for a Thing of one year and one of five.
+`partial` is then true when older months were left out, and the info `OST-CRL-012` names the months that were checked and
+counts the others. The months of a year that was not looked into are not counted, only the year is. Nothing else is said
+about what was left out. That alone does not make a run `incomplete`.
+
+The report holds at most 1000 findings of one rule for each kind of document, so a host with many broken Catalogs never
+hides a fault of a board. The kinds are `host` for a Catalog, its two guides and `items.parquet`, `thumbnail` for the
+picture that a Collection names, and `board` for everything else, also the two guides of the root Catalog. `findings_left_out` says how many more there are, by
+rule and kind, such as `{ "OST-DOC-001": { "host": 12 } }`. In v0.1.0 it was one number for each rule, and the limit was
+for the rule alone. The counts in `summary` and the result take in all of them, so use those and not the length of
+`findings`.
 
 `--json` prints the report and `--output <file>` writes it. Its schema is
 [schema/report.schema.json](schema/report.schema.json).
@@ -106,6 +115,25 @@ say that the run is not complete.
   look for that info when a pass has to cover every file.
 - Without a listing, `OST-LNK-005` warns when the month Catalogs look stale.
 - A listing that fails in another way, is refused after its first page or is cut is a failed read, `OST-CRL-001`.
+- `listing` in the report is true only when every Thing that was checked was listed.
+
+With `--max-months` the tool goes from the newest month back.
+
+- It lists the folder of the Thing, then a year and then a month, and never the whole folder. The first two are one level
+  each. So it finds a month that no Catalog links yet. Without a listing the links of the Collection and of the year
+  Catalogs lead to the months.
+- It reads the data files of a month before it looks at the next one. With a listing all Catalogs of years and months come
+  after the data files, and their guides always do. So a slow document of an older month never takes the time of the
+  newest files.
+- With a listing, a linked month that is not in it is `OST-LNK-001` and does not count as one of the months. Without one it
+  does count.
+- It goes past at most 10 years with no month, since each one costs a read. Older years then give `OST-CRL-008`, so the run is
+  `incomplete`.
+- A folder that is not a year or a month can hold a data file too. After the data files it looks into 10 of these, at one
+  page of the listing each. What is beyond that gives `OST-CRL-008`.
+- With a listing it reads the Collection again when a second month was listed before the files are compared with it, since
+  a board can upload in between. That costs one request. Only the extent is compared with that newer Collection.
+- In a local folder it still looks at every name, but reads and reports only what belongs to these months.
 
 ## Safety
 
@@ -184,7 +212,7 @@ import { EntryError, validate } from 'opensensor-validator';
 
 try {
   const report = await validate('https://example.org/store/thing=<uuid>/collection.json', {
-    mode: 'header', maxFiles: 96, limits: { totalMs: 60_000, totalBytes: 64 * 1024 * 1024 },
+    mode: 'header', maxMonths: 3, maxFiles: 96, limits: { totalMs: 60_000, totalBytes: 64 * 1024 * 1024 },
   });
   const passed = report.result === 'pass' && report.complete;
   console.log(passed, report.partial, report.summary.by_rule);
@@ -217,6 +245,7 @@ This table is the whole contract. No other file of the package can be imported b
 | `mode` | `'header'` | `'json'`, `'header'` or `'deep'` |
 | `list` | `true` | Ask a web store for a listing |
 | `maxFiles` | all | Only the newest files of each Thing. `partial` is true when that leaves a file out |
+| `maxMonths` | all | Only the newest months of each Thing. `partial` is true when that leaves a month out. `maxFiles` then picks from these months |
 | `severity` | `{}` | Another severity by rule id |
 | `allowHosts` | `[]` | Hosts that a redirect may lead to |
 | `limits` | `LIMITS` | Any of the limits that `LIMITS` names, such as `totalMs`, `requestMs`, `totalBytes` and `concurrency` |
@@ -254,7 +283,7 @@ Look at `result`, `complete` and `partial` together.
 | `result` | `complete` | `partial` | What this tool knows |
 | --- | --- | --- | --- |
 | `pass` | `true` | `false` | No rule with severity error found a fault in what the mode reads |
-| `pass` | `true` | `true` | The same for the newest files. The data of the older ones was not checked |
+| `pass` | `true` | `true` | The same for the newest files or months. The data of the older ones was not checked |
 | `fail` | `true` or `false` | either | At least one rule with severity error found a fault. With `complete` false there can be more |
 | `incomplete` | `false` | either | Something was not checked. No fault with severity error was found in the rest, and `summary.error` can still be above 0 |
 

@@ -30,6 +30,7 @@ say that the tool could not see everything. On their own they give the result `i
 | OST-CRL-009 | error | json | There is no Thing, or a Thing has no data file that the tool can find, so there was nothing to check | this tool |
 | OST-CRL-010 | error | json | A check stopped on a value it did not expect, so the document was not checked in full | this tool |
 | OST-CRL-011 | error | json | A local folder holds a symbolic link or a special file, which the tool does not read | this tool |
+| OST-CRL-012 | info | json | Only the newest months were checked, as --max-months asked | this tool |
 
 ## Any STAC document
 
