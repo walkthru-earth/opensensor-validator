@@ -106,6 +106,9 @@ export class Report {
     if (isUnlisted) this.#unlisted.set(finding, isUnlisted);
   }
 
+  // Whether a document has a finding of this rule, also one that is left out.
+  has(name, path) { return this.#seen.get(`${PREFIX}-${name}`)?.has(path) ?? false; }
+
   // The findings above the limit, by rule and kind.
   #leftOut(rules) {
     const more = rules.map(({ id }) => [id, Object.entries(this.#kinds.get(id)).filter(([, total]) => total > MAX_FINDINGS).map(([kind, total]) => [kind, total - MAX_FINDINGS])]);

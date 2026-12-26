@@ -91,7 +91,7 @@
           "message": { "type": "string" },
           "expected": { "type": ["string", "number", "boolean", "null"] },
           "actual": { "type": ["string", "number", "boolean", "null"] },
-          "listed": { "description": "Only ever false. The anonymous listing of the Thing was read in full, or with maxMonths that of the months that were checked, and it does not have the file that the finding is about. It is set for OST-CRL-001 on a File Item that a month Catalog links, on the data file of such an Item and on the File Item of a listed data file, and for the OST-CRL-008 that names the first of the linked documents that were not read. Without it nothing is known about the listing.", "const": false }
+          "listed": { "description": "Only ever false. The anonymous listing of the Thing was read in full, or with maxMonths that of the months that were checked, and it does not have the file that the finding is about. It is no proof that the file is missing. A file can have come after the listing, also one that a listed month Catalog links, since that Catalog can be written again. It is set for OST-CRL-001 on a File Item that a month Catalog links, on the data file of such an Item, on the File Item of a listed data file and on a year or month Catalog that its parent links, unless the link is known to be newer than the listing. It is set too for the OST-CRL-008 that names the first of the linked documents that were not read, which can be such a Catalog, and for the one that says that nothing below such a Catalog was checked, when the Catalog was not read. Without it nothing is known about the listing.", "const": false }
         }
       }
     }

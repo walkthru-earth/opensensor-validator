@@ -111,18 +111,30 @@ for the rule alone. The counts in `summary` and the result take in all of them, 
 
 A finding can have `listed`, which is only ever `false`. The anonymous listing of the Thing was then read in full and does
 not have the file that the finding is about. So a caller can tell a stale link or a lost File Item from a listed file that
-gives no answer, also when a store says 403 for a missing object. These findings can have it.
+gives no answer, also when a store says 403 for a missing object.
 
-- `OST-CRL-001` on a File Item that a month Catalog links, and on the data file of such an Item.
+The field is no proof that the file is missing. A file can have come after the listing. A month Catalog that is in the
+listing can also be written again after it with a link to such a file, and the tool cannot see that. So do not take a File
+Item with the field as checked, since it can be the newest one.
+
+These findings can have it.
+
+- `OST-CRL-001` on a File Item that a month Catalog links, and on the data file of such an Item. Neither has it when the
+  listing does not have that month Catalog, since the link is then newer than the listing.
 - `OST-CRL-001` on the File Item of a listed data file.
-- The `OST-CRL-008` that names the first of the linked documents that were not read.
+- `OST-CRL-001` on a year or month Catalog that its parent links. It has no field when the link is known to be newer than
+  the listing. That is a year that the Collection links only since then, and a month of a year Catalog that is not in the
+  listing itself. A Catalog that no document links has no field either.
+- The `OST-CRL-008` that names the first of the linked documents that were not read. It can be such a Catalog too.
+- The `OST-CRL-008` that says that nothing below a Catalog was checked, when that Catalog has `OST-CRL-001` with the field.
+  It has no field when the Catalog was read, since it is there then.
 
 A finding without it says nothing about the listing. There is none without a listing, when a part of the listing of the
 Thing failed or met a limit, or when the run stopped before all of it was read. With `--max-months` a full listing is that
-of the months that were checked. It is still full when older years were not looked at, since the month of the file was
-listed. A folder that is no year and no month does not count when only a part of it was looked at, since no File Item
-belongs there. A local folder never gives the field. A file can also have come after the
-listing, so the field does not prove that the file is missing. It changes neither the severity nor the result.
+of the months that were checked. It is still full when older years or folders after the time of the run were not looked at,
+since the month of the file was listed. A folder that is no year and no month does not count when only a part of it was
+looked at, since no File Item belongs there. A local folder never gives the field. It changes neither the severity nor the
+result.
 
 `--json` prints the report and `--output <file>` writes it. Its schema is
 [schema/report.schema.json](schema/report.schema.json).
