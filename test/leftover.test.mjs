@@ -234,6 +234,38 @@ test('one future file whose linked File Item could not be read is not said to be
   }
 });
 
+test('a future data file of the listing keeps its text when its File Item is not there and could not be read', async () => {
+  const [item, data] = [`${EDGE}/data_0015.json`, `${EDGE}/data_0015.parquet`];
+  const store = new Months(monthsBack('2026-10', 2), 2);
+  store.remove(item);
+  for (const options of [{}, ...PART]) {
+    for (const status of [403, 500]) {
+      const name = JSON.stringify([status, options]);
+      assert.deepEqual(await texts(store, [item], status, { now: '2026-10-22T00:05:00Z', ...options }), { [data]: `the file starts ${STARTS}${left(options)}` }, name);
+      assert.deepEqual(await texts(store, [item], status, { now: '2026-10-21T12:00:00Z', ...options }), { [`${EDGE}/`]: `the folder has 2 files and starts ${STARTS}${left(options)}` }, name);
+    }
+  }
+});
+
+test('a Thing below the root has the text of a failed read too', async (t) => {
+  const thing = new Months(monthsBack('2026-10', 2), 2);
+  thing.remove(`${EDGE}/data_0015`);
+  const root = new Copy(t);
+  root.json('catalog.json', (d) => { d.links = d.links.filter((l) => l.rel !== 'child' || l.href.includes(EPAPER)); });
+  const own = ['AGENTS.md', 'README.md', 'catalog.json'];
+  const store = { files: () => [...own, ...thing.files()], read: (path) => (own.includes(path) ? root : thing).read(path) };
+  const path = `${EPAPER}/${EDGE}/data_0015`;
+  for (const options of [{}, ...PART]) {
+    for (const list of [true, false]) {
+      const { fetcher } = server(store, { list, pageSize: 1000, special: (url) => (url.pathname.endsWith(`${path}.json`) ? new Response('', { status: 403 }) : undefined) });
+      const report = await validate(BASE, { mode: 'json', now: '2026-10-22T00:05:00Z', limits, fetcher, ...options });
+      const name = JSON.stringify([list, options]);
+      assert.deepEqual(of(report, 'CRL-001').map((f) => f.path), [`${path}.json`], name);
+      assert.deepEqual(of(report, 'NAM-004').map((f) => [f.path, f.message]), [[`${path}.parquet`, `the linked File Item could not be read, and it starts ${STARTS}${list ? '' : KNOWN}`]], name);
+    }
+  }
+});
+
 test('without a listing a future folder with links that could not be read is not said to have files', async () => {
   const now = '2026-10-21T12:00:00Z';
   const store = new Months(monthsBack('2026-10', 2), 2);

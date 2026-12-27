@@ -215,7 +215,8 @@ const notAsked = ({ laterLinks }, at) => {
 // count is the number of files that are known, or undefined for a folder that is only known by its name. isLinked says that
 // there is no listing of it, so that only a link names it. With maxFiles or maxMonths no file of it is checked. paths are
 // those of the linked documents that no listing has. Some are read after this, so the text is made at the end of the run. When
-// the read of one failed nobody knows what is there, so the text says that and names no file as one that is there.
+// the read of one failed nobody knows what is there, so the text says that and names no file as one that is there. With no
+// such path the text is made at once, since the function keeps the Thing with its Collection in memory.
 const reportFuture = (run, store, at, { count, paths = [], isLinked }) => {
   const { report, options, future } = run;
   const isFile = at.split('/').length === 4;
@@ -226,7 +227,7 @@ const reportFuture = (run, store, at, { count, paths = [], isLinked }) => {
       : `${isFile ? 'the linked File Item' : count === undefined ? 'the linked Catalog of the folder' : `${unread} linked ${unread === 1 ? 'File Item' : 'File Items'} of the folder`} could not be read, and it starts`;
     return `${what} more than one day after the time of the run${isPart(options) && unread === 0 ? ', so it was not looked into' : ''}${isLinked ? `. It is known from a link only${notAsked(run, at)}` : ''}`;
   };
-  report.add('NAM-004', store.label(isFile ? `${at}.parquet` : `${at}/`), message, { expected: `${text(future.latest)} at the latest`, actual: text(startOf(at)) });
+  report.add('NAM-004', store.label(isFile ? `${at}.parquet` : `${at}/`), paths.length === 0 ? message() : message, { expected: `${text(future.latest)} at the latest`, actual: text(startOf(at)) });
   if (!isPart(options)) return;
   run.hasFuture = true;
   report.leftFuture = true;
