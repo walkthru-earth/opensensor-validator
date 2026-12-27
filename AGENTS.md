@@ -91,7 +91,7 @@ flowchart LR
 | Repo | Role | Depends on |
 | --- | --- | --- |
 | `opensensor-space-firmware` | Boards write `thing=<uuid>/year=/month=/day=/data_HHMM` Parquet, a STAC File Item per file and one Collection per Thing | `stac-opensensor` |
-| `opensensor-space-mobile` | Phone and web app. Sets up a Thing, syncs files, sets the upload target, opens the registration form | firmware wire contract, intake API |
+| `opensensor-space-mobile` | Phone app, and a web app that only shows public readings and settings. The phone app sets up a Thing, syncs files, sets the upload target, opens the registration form | firmware wire contract, intake API |
 | `stac-opensensor` | The spec, schemas and column list. Always use a pinned commit, the published schema pages can be older | none |
 | `opensensor-registry` | `things/<uuid>.yaml` entries, the entry check, the daily build of the Catalog and page, the Sveltia form under `admin/`, the no-account intake under `intake/` | spec, validator, sign in worker |
 | `opensensor-validator` | Checks STAC documents, links and Parquet footers of a store. Rules have the prefix `OST-` | spec |
