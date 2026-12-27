@@ -57,8 +57,8 @@ export class Report {
   // The findings that can get listed false, each with its isUnlisted.
   #unlisted = new Map();
 
-  // The findings whose text ends with what is known at the end of the run only, each with the function that gives it.
-  #ends = new Map();
+  // The findings whose text is known at the end of the run only, each with the function that gives it.
+  #texts = new Map();
 
   // The paths of each rule, also those of the findings that are left out, so that the count is right.
   #seen = new Map();
@@ -90,9 +90,9 @@ export class Report {
   // One finding per rule and path. The first one stays, so deep mode does not repeat what header mode said.
   // Above MAX_FINDINGS of one rule and kind only the first of a Thing is held, up to MAX_FIRSTS of them, and the others
   // are counted. finish takes every number and the result from the counts.
-  // endOf gives the end of the text and is asked by finish too.
+  // message is the text, or a function that finish asks for it, when a later read can change it.
   // isUnlisted is given for a file that a listing does not have. finish asks it whether that listing was read to the end.
-  add(name, path, message, { expected, actual, isUnlisted, endOf } = {}) {
+  add(name, path, message, { expected, actual, isUnlisted } = {}) {
     const rule = RULES.get(`${PREFIX}-${name}`);
     if (!rule) throw new Error(`no rule ${name}`);
     if (!this.#seen.has(rule.id)) this.#seen.set(rule.id, new Set());
@@ -116,13 +116,13 @@ export class Report {
       rule: rule.id,
       severity: this.#severities.get(rule.id) ?? rule.severity,
       path: clean(path),
-      message: clean(message),
+      message: typeof message === 'function' ? '' : clean(message),
       ...(expected === undefined ? {} : { expected: plain(expected) }),
       ...(actual === undefined ? {} : { actual: plain(actual) }),
     };
     this.#findings.push(finding);
     if (isUnlisted) this.#unlisted.set(finding, isUnlisted);
-    if (endOf) this.#ends.set(finding, endOf);
+    if (typeof message === 'function') this.#texts.set(finding, message);
   }
 
   // Whether a document has a finding of this rule, also one that is left out.
@@ -139,8 +139,8 @@ export class Report {
     const text = (a, b) => (a < b ? -1 : Number(a > b));
     const findings = this.#findings.toSorted((a, b) => order(a) - order(b) || text(a.rule, b.rule) || text(a.path, b.path))
       .map((f) => {
-        const end = this.#ends.get(f)?.() ?? '';
-        return { ...f, ...(end ? { message: clean(f.message + end) } : {}), ...(this.#unlisted.get(f)?.() ? { listed: false } : {}) };
+        const message = this.#texts.get(f);
+        return { ...f, ...(message ? { message: clean(message()) } : {}), ...(this.#unlisted.get(f)?.() ? { listed: false } : {}) };
       });
     const rules = [...this.#seen].map(([id, paths]) => ({ id, severity: this.#severities.get(id) ?? RULES.get(id).severity, total: paths.size }))
       .sort((a, b) => order(a) - order(b) || text(a.id, b.id));
