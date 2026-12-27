@@ -2,6 +2,17 @@
 
 What a caller sees. The pinned commit of stac-opensensor is in `spec.json`.
 
+## Unreleased
+
+Only the text of `OST-NAM-004` changes, and only where the read of a linked document failed. Rules, paths, severities, counts,
+results and the reads of a store are as before.
+
+- The finding on one file now says that the linked File Item could not be read, when the listing does not have the file. Before
+  it said that the file starts too late and, with `maxFiles` or `maxMonths`, that it was not looked into.
+- Without a listing the text now says the same, for one file and for a folder. For a folder it gives the number of linked
+  File Items that could not be read, and no longer a number of files. When the Catalog of a folder that is known from a link
+  only could not be read, the text says that.
+
 ## v0.3.1
 
 The shape of the report, the exports, the needed Node version and the commit of stac-opensensor are those of v0.3.0. Only two

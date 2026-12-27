@@ -110,6 +110,9 @@ day after the time of the run. It is a warning, since PROFILE.md has no MUST on 
   documents are there and checks nothing in them. A dead one is `OST-LNK-001`. It asks after all present files, the oldest
   link first, for at most 20 of each Thing together with the late reads below. A dead link beyond these has only
   `OST-NAM-004`, whose text then says how many linked documents were not asked for.
+- When only a link names a file or a folder and the read of a linked File Item failed, nobody knows whether the file is there.
+  `OST-CRL-001` names that File Item, and the text of `OST-NAM-004` says that it could not be read. The same holds for the
+  Catalog of a folder that is known from a link only.
 - When they were left out, `OST-SER-004` is not reported, since one of them can have the missing counter. `OST-LNK-005` is not
   reported when `updated` is more than one day after the time of the run. A template link that does not fit the newest file
   that was checked gives `OST-CRL-008` and not `OST-COL-008`.
