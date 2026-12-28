@@ -5,8 +5,7 @@ that version yet. `npm run fixtures` makes it from `store-v0.1.0/` and changes o
 
 - The version in the two schema addresses of each Collection and File Item, and in the `opensensor` key of each data file.
 - The address and the SHA-256 of the board template, in the Collection, its README.md and the `opensensor` key. They are those
-  of `first_template` in `registry/boards.json` of the pinned commit. While the firmware has no commit with these templates
-  the address names a commit of 40 zeros.
+  of `first_template` in `registry/boards.json` of the pinned commit.
 - The SHA-256 of the data file in its File Item.
 
 Each new text is as long as the old one, so every file has its old size, and the rows, the statistics and all other bytes are
