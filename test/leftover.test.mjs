@@ -190,9 +190,10 @@ test('a future folder with links that could not be read is not said to have file
         const stale = leftover(month, { isStale: true });
         assert.equal(await text(stale, ['data_0000.json', 'data_0015.json']), `2 linked File Items of the folder could not be read, and it starts ${start}`, name);
         assert.equal(await text(stale, ['data_0015.json']), `1 linked File Item of the folder could not be read, and it starts ${start}`, name);
-        // One that came after the listing was read, so the text of a folder with files stays.
+        // One that came after the listing was read. Its data file is gone, and only a run without the options asks for that.
         const plain = options.maxFiles === undefined && options.maxMonths === undefined ? '' : ', so it was not looked into';
-        assert.equal(await text(stale, [], `${month}/day=23/data_0000.json`), `the folder has 1 file and starts ${start}${plain}`, name);
+        const came = plain === '' ? 'the data file of 1 linked File Item of the folder is not in the store, and it starts' : 'the folder has 1 file and starts';
+        assert.equal(await text(stale, [], `${month}/day=23/data_0000.json`), `${came} ${start}${plain}`, name);
         // Files of the listing are counted as before, also when a read of one fails.
         assert.match(await text(full, []), new RegExp(`^the folder (has 2 files and )?starts ${start}${plain}$`), name);
       }
@@ -301,6 +302,89 @@ test('a text with failed reads still counts the links that were not asked for', 
     assert.deepEqual(await texts(store, [first], 403, { now: '2026-10-21T12:00:00Z', list: false, ...options }), {
       [`${EDGE}/`]: `1 linked File Item of the folder could not be read, and it starts ${STARTS}${KNOWN}. 1 of its linked documents was not asked for, 1 in the whole Thing`,
     });
+  }
+});
+
+// A store with count files on its day 23, without those that start with one of these names.
+const without = (count, ...names) => {
+  const store = new Months(monthsBack('2026-10', 2), count);
+  for (const name of names) store.remove(`${EDGE}/${name}`);
+  return store;
+};
+
+test('without a listing one future file that is gone is not said to be there', async () => {
+  const data = `${EDGE}/data_0015.parquet`;
+  const ask = async (store, options, ends = [], status = 403) => (await texts(store, ends, status, { now: '2026-10-22T00:05:00Z', list: false, ...options }))[data];
+  for (const options of [{}, ...PART]) {
+    assert.equal(await ask(without(2, 'data_0015.json'), options), `the linked File Item is not in the store, and it starts ${STARTS}${KNOWN}`, JSON.stringify(options));
+  }
+  for (const mode of ['header', 'deep']) {
+    assert.equal(await ask(without(2), { mode }), `the file starts ${STARTS}${KNOWN}`, mode);
+    assert.equal(await ask(without(2, 'data_0015.parquet'), { mode }), `the data file of the linked File Item is not in the store, and it starts ${STARTS}${KNOWN}`, mode);
+    for (const status of [403, 500]) {
+      assert.equal(await ask(without(2), { mode }, [data], status), `the data file of the linked File Item could not be read, and it starts ${STARTS}${KNOWN}`, `${mode} ${status}`);
+    }
+  }
+});
+
+test('without a listing the files of a future folder that are gone are not counted', async () => {
+  const folder = `${EDGE}/`;
+  const ask = async (store, options, names = []) => (await texts(store, names.map((name) => folder + name), 403, { now: '2026-10-21T12:00:00Z', list: false, ...options }))[folder];
+  for (const options of [{}, ...PART]) {
+    const name = JSON.stringify(options);
+    assert.equal(await ask(without(3, 'data_0015.json'), options), `the folder has 2 files and starts ${STARTS}${left(options)}${KNOWN}`, name);
+    assert.equal(await ask(without(2, 'data_0015.json'), options), `the folder has 1 file and starts ${STARTS}${left(options)}${KNOWN}`, name);
+    assert.equal(await ask(without(2, 'data_'), options), `2 linked File Items of the folder are not in the store, and it starts ${STARTS}${KNOWN}`, name);
+    // A failed read is said before one that is gone.
+    assert.equal(await ask(without(3, 'data_0015.json'), options, ['data_0030.json']), `1 linked File Item of the folder could not be read, and it starts ${STARTS}${KNOWN}`, name);
+  }
+  const [first, second] = ['data_0000.parquet', 'data_0015.parquet'];
+  for (const mode of ['header', 'deep']) {
+    assert.equal(await ask(without(2, first), { mode }), `the folder has 1 file and starts ${STARTS}${KNOWN}`, mode);
+    assert.equal(await ask(without(2, first, second), { mode }), `the data files of 2 linked File Items of the folder are not in the store, and it starts ${STARTS}${KNOWN}`, mode);
+    assert.equal(await ask(without(2, first, 'data_0015.json'), { mode }), `1 linked File Item of the folder is not in the store, and it starts ${STARTS}${KNOWN}`, mode);
+    assert.equal(await ask(without(2), { mode }, [first, second]), `the data files of 2 linked File Items of the folder could not be read, and it starts ${STARTS}${KNOWN}`, mode);
+    // A failed read of a data file is said before a File Item that is gone, and that of a File Item before both.
+    assert.equal(await ask(without(2, 'data_0000.json'), { mode }, [second]), `the data file of 1 linked File Item of the folder could not be read, and it starts ${STARTS}${KNOWN}`, mode);
+    assert.equal(await ask(without(2), { mode }, ['data_0000.json', second]), `1 linked File Item of the folder could not be read, and it starts ${STARTS}${KNOWN}`, mode);
+    assert.equal(await ask(without(3, first), { mode }, [second]), `the data file of 1 linked File Item of the folder could not be read, and it starts ${STARTS}${KNOWN}`, mode);
+  }
+});
+
+test('without a listing a future folder whose Catalog is gone says so', async () => {
+  for (const [month, folder] of [[YEAR, 'year=2027'], [LATER, LATER]]) {
+    const store = new Months([month, ...monthsBack('2026-10', 2)], 2);
+    store.remove(`${folder}/catalog.json`);
+    for (const options of PART) {
+      assert.deepEqual(await texts(store, [], 404, { list: false, ...options }), { [`${folder}/`]: `the linked Catalog of the folder is not in the store, and it starts ${STARTS}${KNOWN}` }, JSON.stringify([folder, options]));
+    }
+  }
+});
+
+test('a future File Item that came after the listing does not prove its data file', async () => {
+  const [item, data] = [`${EDGE}/data_0015.json`, `${EDGE}/data_0015.parquet`];
+  const doc = without(2).read(`${EPAPER}/${item}`);
+  const store = without(2, 'data_0015');
+  for (const mode of ['json', 'header', 'deep']) {
+    for (const [status, end, rule, path] of [[404, 'is not in the store', 'PAR-001', item], [403, 'could not be read', 'CRL-001', data], [500, 'could not be read', 'CRL-001', data]]) {
+      const name = `${mode} ${status}`;
+      const special = (url) => {
+        if (url.pathname.endsWith(item)) return new Response(doc);
+        return url.pathname.endsWith(data) ? new Response('', { status }) : undefined;
+      };
+      const { report } = await check(store, { mode, now: '2026-10-22T00:05:00Z', special });
+      assert.deepEqual(of(report, 'NAM-004').map((f) => [f.path, f.message]), [[data, `the data file of the linked File Item ${end}, and it starts ${STARTS}`]], name);
+      assert.deepEqual(of(report, rule).map((f) => f.path), [path], name);
+    }
+  }
+});
+
+test('the data file of a late future File Item that is not usable can be gone too', async () => {
+  const [item, data] = [`${EDGE}/data_0015.json`, `${EDGE}/data_0015.parquet`];
+  for (const mode of ['json', 'header', 'deep']) {
+    const { report } = await check(without(2, 'data_0015'), { mode, now: '2026-10-22T00:05:00Z', special: (url) => (url.pathname.endsWith(item) ? new Response('x') : undefined) });
+    assert.deepEqual(of(report, 'NAM-004').map((f) => [f.path, f.message]), [[data, `the data file of the linked File Item is not in the store, and it starts ${STARTS}`]], mode);
+    assert.deepEqual([of(report, 'PAR-001'), of(report, 'CRL-008').map((f) => f.path)], [[], [data]], mode);
   }
 });
 
