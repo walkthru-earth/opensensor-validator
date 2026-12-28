@@ -344,6 +344,9 @@ test('without a listing the files of a future folder that are gone are not count
     assert.equal(await ask(without(2, first, second), { mode }), `the data files of 2 linked File Items of the folder are not in the store, and it starts ${STARTS}${KNOWN}`, mode);
     assert.equal(await ask(without(2, first, 'data_0015.json'), { mode }), `1 linked File Item of the folder is not in the store, and it starts ${STARTS}${KNOWN}`, mode);
     assert.equal(await ask(without(2), { mode }, [first, second]), `the data files of 2 linked File Items of the folder could not be read, and it starts ${STARTS}${KNOWN}`, mode);
+    // A failed read of a data file is said before a File Item that is gone, and that of a File Item before both.
+    assert.equal(await ask(without(2, 'data_0000.json'), { mode }, [second]), `the data file of 1 linked File Item of the folder could not be read, and it starts ${STARTS}${KNOWN}`, mode);
+    assert.equal(await ask(without(2), { mode }, ['data_0000.json', second]), `1 linked File Item of the folder could not be read, and it starts ${STARTS}${KNOWN}`, mode);
     assert.equal(await ask(without(3, first), { mode }, [second]), `the data file of 1 linked File Item of the folder could not be read, and it starts ${STARTS}${KNOWN}`, mode);
   }
 });
@@ -373,6 +376,15 @@ test('a future File Item that came after the listing does not prove its data fil
       assert.deepEqual(of(report, 'NAM-004').map((f) => [f.path, f.message]), [[data, `the data file of the linked File Item ${end}, and it starts ${STARTS}`]], name);
       assert.deepEqual(of(report, rule).map((f) => f.path), [path], name);
     }
+  }
+});
+
+test('the data file of a late future File Item that is not usable can be gone too', async () => {
+  const [item, data] = [`${EDGE}/data_0015.json`, `${EDGE}/data_0015.parquet`];
+  for (const mode of ['json', 'header', 'deep']) {
+    const { report } = await check(without(2, 'data_0015'), { mode, now: '2026-10-22T00:05:00Z', special: (url) => (url.pathname.endsWith(item) ? new Response('x') : undefined) });
+    assert.deepEqual(of(report, 'NAM-004').map((f) => [f.path, f.message]), [[data, `the data file of the linked File Item is not in the store, and it starts ${STARTS}`]], mode);
+    assert.deepEqual([of(report, 'PAR-001'), of(report, 'CRL-008').map((f) => f.path)], [[], [data]], mode);
   }
 });
 

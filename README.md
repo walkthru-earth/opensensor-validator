@@ -115,7 +115,8 @@ day after the time of the run. It is a warning, since PROFILE.md has no MUST on 
   Catalog of a folder that is known from a link only.
 - The text also says when such a File Item, its data file or such a Catalog is gone, and when the read of the data file failed.
   The number of files of a folder leaves out those that are gone. `OST-LNK-001`, `OST-PAR-001` or `OST-CRL-001` stands next to
-  it. With `--max-files` or `--max-months` the tool does not ask for these data files.
+  it, or `OST-CRL-008` when the File Item came after the listing and is not usable. The tool does not ask for these data files
+  with `--max-files` or `--max-months`, and in `json` mode without a listing.
 - When they were left out, `OST-SER-004` is not reported, since one of them can have the missing counter. `OST-LNK-005` is not
   reported when `updated` is more than one day after the time of the run. A template link that does not fit the newest file
   that was checked gives `OST-CRL-008` and not `OST-COL-008`.
