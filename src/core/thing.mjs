@@ -212,20 +212,44 @@ const notAsked = ({ laterLinks }, at) => {
   const mine = open.filter((one) => one.at === at).length;
   return mine === 0 ? '' : `. ${mine} of its linked documents ${mine === 1 ? 'was' : 'were'} not asked for, ${open.length} in the whole Thing`;
 };
+// What a run can find out about a linked document that no listing has, a File Item with its data file or a Catalog. Each one is
+// [state, subject, verb, isGone], and the first one that fits is said. A document that is there and is not usable is in none.
+const itemOf = (items) => items;
+const dataOf = (items, number) => `the data ${number === 1 ? 'file' : 'files'} of ${items}`;
+const unreadOf = () => 'could not be read';
+const goneOf = (number) => `${number === 1 ? 'is' : 'are'} not in the store`;
+const AWAY = [
+  ['item unread', itemOf, unreadOf, false],
+  ['data unread', dataOf, unreadOf, false],
+  ['item gone', itemOf, goneOf, true],
+  ['data gone', dataOf, goneOf, true],
+];
+const stateOf = ({ report, noData }, store, path) => {
+  const stem = path.slice(0, -'.json'.length);
+  if (report.has('CRL-001', store.label(path))) return 'item unread';
+  if (report.has('LNK-001', store.label(path))) return 'item gone';
+  if (report.has('CRL-001', store.label(`${stem}.parquet`))) return 'data unread';
+  return noData.has(stem) ? 'data gone' : 'there';
+};
 // count is the number of files that are known, or undefined for a folder that is only known by its name. isLinked says that
 // there is no listing of it, so that only a link names it. With maxFiles or maxMonths no file of it is checked. paths are
 // those of the linked documents that no listing has. Some are read after this, so the text is made at the end of the run. When
-// the read of one failed nobody knows what is there, so the text says that and names no file as one that is there. With no
-// such path the text is made at once, since the function keeps the Thing with its Collection in memory.
+// one of them or its data file is gone or could not be read, the text names no such file as one that is there. With no such
+// path the text is made at once, since the function keeps the Thing with its Collection in memory.
 const reportFuture = (run, store, at, { count, paths = [], isLinked }) => {
   const { report, options, future } = run;
   const isFile = at.split('/').length === 4;
   const text = (ms) => new Date(ms).toISOString();
   const message = () => {
-    const unread = paths.filter((path) => report.has('CRL-001', store.label(path))).length;
-    const what = unread === 0 ? (isFile ? 'the file starts' : count === undefined ? 'the folder starts' : `the folder has ${count} ${count === 1 ? 'file' : 'files'} and starts`)
-      : `${isFile ? 'the linked File Item' : count === undefined ? 'the linked Catalog of the folder' : `${unread} linked ${unread === 1 ? 'File Item' : 'File Items'} of the folder`} could not be read, and it starts`;
-    return `${what} more than one day after the time of the run${isPart(options) && unread === 0 ? ', so it was not looked into' : ''}${isLinked ? `. It is known from a link only${notAsked(run, at)}` : ''}`;
+    const states = Map.groupBy(paths, (path) => stateOf(run, store, path));
+    const there = count - AWAY.reduce((sum, [state]) => sum + (states.get(state)?.length ?? 0), 0);
+    // A folder with a file that is there is only said to have no file that is gone. A failed read is always said.
+    const [state, subject, verb] = AWAY.find(([name, , , isGone]) => states.has(name) && !(isGone && there > 0)) ?? [];
+    const number = states.get(state)?.length;
+    const items = isFile ? 'the linked File Item' : count === undefined ? 'the linked Catalog of the folder' : `${number} linked ${number === 1 ? 'File Item' : 'File Items'} of the folder`;
+    const what = state ? `${subject(items, number)} ${verb(number)}, and it starts`
+      : isFile ? 'the file starts' : count === undefined ? 'the folder starts' : `the folder has ${there} ${there === 1 ? 'file' : 'files'} and starts`;
+    return `${what} more than one day after the time of the run${isPart(options) && !state ? ', so it was not looked into' : ''}${isLinked ? `. It is known from a link only${notAsked(run, at)}` : ''}`;
   };
   report.add('NAM-004', store.label(isFile ? `${at}.parquet` : `${at}/`), paths.length === 0 ? message() : message, { expected: `${text(future.latest)} at the latest`, actual: text(startOf(at)) });
   if (!isPart(options)) return;
@@ -430,9 +454,11 @@ const checkPair = async (run, store, stem, { listed, linked, hint, late }) => {
   // isLate says that the Item was read although only its data file was listed, and noItem that it was asked for and is gone.
   const pair = { stem, hasItem, isLate: false, noItem: false, item: undefined, facts: undefined };
   // A late Item that could not be used proves nothing about its data file, so a missing one is then a gap and no fault.
-  const noData = () => (late && !late.doc
-    ? report.add('CRL-008', dataLabel, 'its File Item could not be used and the listing has neither of the two, so nobody knows whether this file is missing')
-    : report.add('PAR-001', hasItem ? itemLabel : dataLabel, `${dataPath} is not in the store`));
+  const noData = () => {
+    run.noData.add(stem);
+    if (late && !late.doc) report.add('CRL-008', dataLabel, 'its File Item could not be used and the listing has neither of the two, so nobody knows whether this file is missing');
+    else report.add('PAR-001', hasItem ? itemLabel : dataLabel, `${dataPath} is not in the store`);
+  };
   if (hasItem) {
     const item = late ? late.doc : await readDocument(run, store, itemPath, 'item');
     if (item === null) {
@@ -1017,7 +1043,7 @@ export const checkThing = async (parent, store, thing) => {
   const label = store.label('collection.json');
   let collection = await readDocument(parent, store, 'collection.json', 'collection');
   if (collection === null) report.add('LNK-001', label, 'the Thing has no Collection');
-  const run = { ...parent, thing: thing ?? collection?.id, collection: collection ?? undefined, laterLinks: [], goneReads: 0, leftovers: 0, newer: new Set() };
+  const run = { ...parent, thing: thing ?? collection?.id, collection: collection ?? undefined, laterLinks: [], goneReads: 0, leftovers: 0, newer: new Set(), noData: new Set() };
   // Before the listing, which can already have a finding about it.
   if (pictureOf(collection)) report.pictures.add(store.label(pictureOf(collection)));
   const newest = options.maxMonths === undefined ? undefined : newestMonths(run, store);
