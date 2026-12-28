@@ -1,6 +1,6 @@
 {
   "name": "opensensor-validator",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Checks an OpenSensor store, its STAC documents and its Parquet files",
   "private": true,
   "type": "module",
@@ -35,6 +35,7 @@
   "scripts": {
     "check": "node bin/cli.mjs",
     "test": "node --test test/*.test.mjs",
+    "fixtures": "node scripts/fixtures.mjs",
     "rules": "node scripts/rules.mjs",
     "vendor": "node scripts/vendor.mjs"
   },

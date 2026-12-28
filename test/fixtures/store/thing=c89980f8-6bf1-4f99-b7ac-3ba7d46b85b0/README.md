@@ -59,7 +59,7 @@ Credit Walkthru.Earth when you use the data.
 
 - Producer Walkthru.Earth. Host Walkthru.Earth, <https://walkthru.earth>.
 - Measured by the board the
-  [board template](https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/2c290185a4db613935b36ff46ba6869b48ce45d7/docs/shared/templates/waveshare-esp32-s3-epaper-397/158c62c61074d1d1cd48622792f693b94f24255b8c3ae8d52e5ac0f9ad923c63.json)
+  [board template](https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/0000000000000000000000000000000000000000/docs/shared/templates/waveshare-esp32-s3-epaper-397/158c62c61074d1d1cd48622792f693b94f24255b8c3ae8d52e5ac0f9ad923c63.json)
   describes.
 - Columns from the
   [firmware column dictionary](https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/b7ca67c2cd2f7f5dbec6a555b2b57a4c736af4df/firmware/esp-idf-waveshare-epaper-397/logger/telemetry_fields.inc).

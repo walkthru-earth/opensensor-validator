@@ -1,5 +1,5 @@
 // Runs that need no new option, on the fixture store as it is and with some faults. The fixture report-v0.1.0.json holds
-// what v0.1.0 said to them. See test/fixtures/README.md for how it was made.
+// what v0.1.0 of this tool said to them, on the older fixture store. See test/fixtures/README.md for how it was made.
 import { Copy, DAY, EPAPER, FILE, MONTH } from './store.mjs';
 import { BASE, limits, server } from './web.mjs';
 

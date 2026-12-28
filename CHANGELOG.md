@@ -2,10 +2,35 @@
 
 What a caller sees. The pinned commit of stac-opensensor is in `spec.json`.
 
-## Unreleased
+## v0.4.0
 
-Only the text of `OST-NAM-004` changes, and only where a linked document or its data file is gone or could not be read. Rules,
-paths, severities, counts, results and the reads of a store are as before.
+This version checks stac-opensensor v0.2.0 and no longer v0.1.0. The rules with their ids and severities, the shape of the
+report, the exports, the options and the needed Node version are those of v0.3.1.
+
+### What a caller must change
+
+- **A store of v0.1.0 fails now.** Each Collection and File Item gives `OST-COL-001` or `OST-ITM-001`, and each data file gives
+  `OST-PQT-008`. One sentence names both versions and says that this alone does not mean that the document is broken. Use
+  v0.3.1 for such a store.
+- **A store with files of both versions fails too**, as long as the run reads an older file. With `maxFiles` or `maxMonths` it
+  passes when the Collection and the files that are read are of v0.2.0.
+- **A copy of the pins has to move.** The commit and `published` in `spec.json` are new.
+
+### Results that can differ for the same store
+
+- `OST-COL-001` also comes for a `storage:schemes` entry of the type `custom-s3` whose `platform` is not `http` or `https` with a
+  host, an optional port and nothing after it. stac-opensensor has that check since its pull request 44.
+- For a file whose `opensensor` key is of another version, the rules that need a valid key say nothing, as before for any key
+  that is not valid. These are `OST-ITM-008`, `OST-PQT-007`, `OST-PQT-010`, `OST-PQT-014`, `OST-PQT-015`, `OST-ROW-003`,
+  `OST-SER-002`, `OST-SER-003` and `OST-SER-004`, and `OST-COL-008` when such a file is the newest one. In deep mode
+  `OST-ITM-011` and the mean of `OST-ITM-010` are not compared. When its File Item is missing, `OST-PAR-003` stands in the place
+  of `OST-PAR-002`.
+- A document of another version gives no `OST-DOC-003` for the schemas of that version, since the sentence above names it.
+
+### The text of `OST-NAM-004`
+
+Only its text changes, and only where a linked document or its data file is gone or could not be read. Paths, counts and results
+are as before.
 
 - The finding on one file now says that the linked File Item could not be read, when the listing does not have the file. Before
   it said that the file starts too late and, with `maxFiles` or `maxMonths`, that it was not looked into.
