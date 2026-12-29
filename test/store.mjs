@@ -1,4 +1,4 @@
-// Test helpers. Each test edits its own copy of the fixture store, which holds files a real board wrote.
+// Test helpers. Each test edits its own copy of the fixture store. scripts/fixtures.mjs made it from files of real boards.
 import { createHash } from 'node:crypto';
 import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

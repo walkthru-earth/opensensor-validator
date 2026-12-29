@@ -1,8 +1,22 @@
 # Fixtures
 
-`store/` is a small part of the public store `https://data.source.coop/walkthru-earth/opensensor-space/dev/`, copied on
+`store/` is **not** of a board. It is made for the pinned version of stac-opensensor, since no board has written a file of
+that version yet. `npm run fixtures` makes it from `store-v0.1.0/` and changes only these texts.
+
+- The version in the two schema addresses of each Collection and File Item, and in the `opensensor` key of each data file.
+- The address and the SHA-256 of the board template, in the Collection, its README.md and the `opensensor` key. They are those
+  of `first_template` in `registry/boards.json` of the pinned commit.
+- The SHA-256 of the data file in its File Item.
+
+Each new text is as long as the old one, so every file has its old size, and the rows, the statistics and all other bytes are
+those of the board. The firmware version in the `opensensor` key is the old one too. A real file of the pinned version will
+name a newer firmware and can differ in more. A test makes the store again and compares each byte. Take real files in
+its place once a board has written some.
+
+`store-v0.1.0/` is a small part of the public store `https://data.source.coop/walkthru-earth/opensensor-space/dev/`, copied on
 2026-12-25. The Parquet files, File Items, Collections and Markdown files are byte for byte those of the boards and the
-host tool. Three things were changed so that the store has no error.
+host tool. Three things were changed so that the store had no error at v0.1.0. The tests use it to show what a store of
+an older version gives.
 
 - The month Catalogs link only the four files that are here.
 - The root Catalog has the `updated` of the newest Collection.
@@ -26,6 +40,7 @@ pq.write_table(t, 'pyarrow-crc.parquet', compression='lz4', data_page_version='2
 ```
 
 `report-v0.1.0.json` is not of a board either. It holds the reports that the code of v0.1.0 gave on 2026-12-26 for the runs
-of `test/before.mjs`, one line for each run. A test compares them with the reports of the code here, so a change that a
-caller without a new option would see does not go unnoticed. To write it, run `reportsOf` with the `validate` of the older
-code and the helpers of this folder. Write it again only for a change of the report that is meant.
+of `test/before.mjs` on the store that is now `store-v0.1.0/`, one line for each run. What is compared names no version of
+stac-opensensor, so `store/` has to give the same with the code here. A test compares the two, so a change that a caller
+without a new option would see does not go unnoticed. To write it, run `reportsOf` with the `validate` of the older code and
+the helpers of this folder. Write it again only for a change of the report that is meant.

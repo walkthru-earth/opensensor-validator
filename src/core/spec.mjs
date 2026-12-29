@@ -44,6 +44,39 @@ export const isLarge = (doc, bytes) => {
 const MAX_YEARS = 9999;
 const yearOf = (text) => (typeof text === 'string' ? Number(text.slice(0, 4)) : NaN);
 
+// A document of another version of the spec breaks the schemas once for each extension that it names, which tells a reader
+// nothing. So the version is named in one sentence, and the rest is checked as if it was of the pinned version.
+const VERSION = '(\\d{1,5}\\.\\d{1,5})\\.\\d{1,5}';
+const makeVersions = (published) => {
+  const [, base, version] = /^(.*\/v)([^/]+)\/$/.exec(published);
+  const url = new RegExp(`^${base.replaceAll('.', '\\.')}(${VERSION})/(schema|profile)\\.json$`);
+  const wanted = ['schema.json', 'profile.json'].map((name) => `${published}${name}`);
+  const minorOf = (text) => new RegExp(`^${VERSION}$`).exec(text)?.[1];
+  const found = (other, doc) => ({
+    doc,
+    errorsWith: (errors) => [`it is written for stac-opensensor v${other} and this tool checks only v${version}. That alone does not mean that it is broken${errors.length > 0 ? `. Checked as v${version} it also has these faults, ${errors.join(', ')}` : ''}`],
+  });
+  const same = (doc) => ({ doc, errorsWith: (errors) => errors });
+  return {
+    wanted,
+    // The document as one of the pinned version, and its errors with that sentence. One that names both schemas of the pin
+    // or no other version stays as it is, and so does a Catalog, since it has no schema in the profile.
+    document: (doc) => {
+      const named = Array.isArray(doc.stac_extensions) && doc.type !== 'Catalog' ? doc.stac_extensions : [];
+      const versions = named.map((one) => (typeof one === 'string' ? url.exec(one)?.[1] : undefined));
+      const other = versions.find((one) => one !== undefined && one !== version);
+      if (other === undefined || wanted.every((one) => named.includes(one))) return same(doc);
+      const extensions = named.map((one, i) => (versions[i] === undefined ? one : one.replace(`/v${versions[i]}/`, `/v${version}/`)));
+      return found(other, { ...doc, stac_extensions: [...new Set(extensions)] });
+    },
+    // The same for the opensensor key of a data file. Its schema takes any patch of the minor.
+    footer: (doc) => {
+      const minor = typeof doc?.version === 'string' ? minorOf(doc.version) : undefined;
+      return minor === undefined || minor === minorOf(version) ? same(doc) : found(doc.version, { ...doc, version });
+    },
+  };
+};
+
 // profile is the list of the schemas of the profile, each as [url, schema] like those of schemas.
 export const makeSpec = ({ pin, checks, canonical, portolan, schemas, profile: profileSchemas }) => {
   const ajvOf = (allErrors) => {
@@ -65,13 +98,27 @@ export const makeSpec = ({ pin, checks, canonical, portolan, schemas, profile: p
   };
   const registries = checks.loadRegistries();
   // The two schemas of the profile itself are checked by validateDocument.
-  const own = new Set(['schema.json', 'profile.json'].map((name) => `${pin.published}${name}`));
+  const versions = makeVersions(pin.published);
+  const own = new Set(versions.wanted);
 
   const run = (url, doc, large) => {
     const validate = (large ? quick() : full).getSchema(url);
     if (validate(doc)) return [];
     const texts = validate.errors.map((e) => `${e.instancePath || '(root)'} ${e.message}`);
     return [`${url} ${[...new Set(texts)].slice(0, 6).join(', ')}`];
+  };
+  const profileErrors = (file, doc, large) => {
+    // A Catalog has no schema in the profile.
+    const first = large && doc.type !== 'Catalog' ? firstFault(['profile.json', 'schema.json'], doc) : [];
+    if (first.length > 0) return first;
+    try {
+      // The spec makes a link for each year from the start of a Collection to its last update.
+      if (yearOf(doc.updated) - yearOf(doc.extent?.temporal?.interval?.[0]?.[0]) > MAX_YEARS) throw new TooLarge(`its extent starts more than ${MAX_YEARS} years before updated`);
+      return checks.validateDocument(file, doc, registries).errors;
+    } catch (e) {
+      if (e instanceof TooLarge) throw e;
+      return [`the profile check stopped on this document, ${e.message}`];
+    }
   };
   return {
     pin: { repository: pin.repository, commit: pin.commit },
@@ -82,7 +129,9 @@ export const makeSpec = ({ pin, checks, canonical, portolan, schemas, profile: p
     canonical,
     // STAC 1.1.0 core and every pinned extension. unknown lists the extensions no pin covers. large asks for the first
     // fault of each schema only.
-    stac: (doc, large = false) => {
+    stac: (given, large = false) => {
+      // profile names another version of the spec, so its schemas are no unknown extension.
+      const { doc } = versions.document(given);
       // Each one once, since a document can name the same extension any number of times.
       const named = Array.isArray(doc.stac_extensions) ? [...new Set(doc.stac_extensions)].filter((u) => typeof u === 'string' && !own.has(u)) : [];
       const unknown = named.filter((url) => !Object.hasOwn(pin.schemas, url));
@@ -90,25 +139,17 @@ export const makeSpec = ({ pin, checks, canonical, portolan, schemas, profile: p
       return { errors, unknown };
     },
     // The single document rules of the profile, by the code of stac-opensensor.
-    profile: (file, doc, large = false) => {
-      // A Catalog has no schema in the profile.
-      const first = large && doc.type !== 'Catalog' ? firstFault(['profile.json', 'schema.json'], doc) : [];
-      if (first.length > 0) return first;
-      try {
-        // The spec makes a link for each year from the start of a Collection to its last update.
-        if (yearOf(doc.updated) - yearOf(doc.extent?.temporal?.interval?.[0]?.[0]) > MAX_YEARS) throw new TooLarge(`its extent starts more than ${MAX_YEARS} years before updated`);
-        return checks.validateDocument(file, doc, registries).errors;
-      } catch (e) {
-        if (e instanceof TooLarge) throw e;
-        return [`the profile check stopped on this document, ${e.message}`];
-      }
+    profile: (file, given, large = false) => {
+      const { doc, errorsWith } = versions.document(given);
+      return errorsWith(profileErrors(file, doc, large));
     },
     // The columns of a Collection are those of its template, so the template check holds for them too.
     columnErrors: (doc) => checks.templateColumnErrors(doc, registries.columnRegistry),
     // bytes is the length of the key as text.
-    footer: (doc, bytes) => {
-      const first = isLarge(doc, bytes) ? firstFault(['footer.json'], doc) : [];
-      return first.length > 0 ? first : checks.footerErrors(doc, registries.columnRegistry);
+    footer: (given, bytes) => {
+      const { doc, errorsWith } = versions.footer(given);
+      const first = isLarge(given, bytes) ? firstFault(['footer.json'], doc) : [];
+      return errorsWith(first.length > 0 ? first : checks.footerErrors(doc, registries.columnRegistry));
     },
     geoKey: (doc) => checks.geoKeyErrors(doc),
   };

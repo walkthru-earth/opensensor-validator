@@ -7,6 +7,9 @@ An OpenSensor store holds one folder for each Thing, a sensor device. The folder
 file for each 15 minutes and one STAC File Item beside each file. The rules come from
 [stac-opensensor](https://github.com/walkthru-earth/stac-opensensor), at the commit in [spec.json](spec.json).
 
+It checks one version of stac-opensensor, the one in `published` of spec.json. See
+[A store of another version](#a-store-of-another-version).
+
 The idea and the shape follow [rashid](https://github.com/portolan-sdi/rashid), the validator for Portolan catalogs.
 This tool does not check all that rashid checks. Run rashid too when you want the full Portolan rules.
 
@@ -178,6 +181,21 @@ result.
 `--json` prints the report and `--output <file>` writes it. Its schema is
 [schema/report.schema.json](schema/report.schema.json).
 
+## A store of another version
+
+A board never changes a file that is finished, so a store can hold files of an older version of stac-opensensor. This tool
+does not check them by their own version. It checks only the pinned one, and there is no option for another.
+
+- Each Collection, File Item and `opensensor` key of another version gives one finding, `OST-COL-001`, `OST-ITM-001` or
+  `OST-PQT-008`. All three are errors, so the result is `fail`. The text names both versions and says that this alone does not
+  mean that the document is broken.
+- The rest of the document is checked as if it was of the pinned version, and other faults stand behind that sentence.
+- A file with such a key is not compared with its File Item in full, nor with the template of the Collection or the counters of
+  the other files, like any file whose key is not valid. A missing File Item is then only the info `OST-PAR-003`.
+- With `--max-files` or `--max-months` older files that are left out give no finding. So a board with new firmware passes as soon
+  as its Collection and its newest files are of the pinned version.
+- To check a store of v0.1.0 use the release v0.3.1 of this tool.
+
 ## Change a severity
 
 A caller can give a rule another severity, up or down. No rule can be switched off, so its findings stay in the report.
@@ -304,7 +322,7 @@ There is no npm release. Install it from GitHub by the full commit. [CHANGELOG.m
 caller. This prints the commit of a release, and nothing when there is no such tag.
 
 ```bash
-git ls-remote https://github.com/walkthru-earth/opensensor-validator refs/tags/v0.3.1 'refs/tags/v0.3.1^{}'
+git ls-remote https://github.com/walkthru-earth/opensensor-validator refs/tags/v0.4.0 'refs/tags/v0.4.0^{}'
 ```
 
 With two lines the commit is the one that ends in `^{}`. Put it in the place of `<40 hex>`. A tag can move and a commit cannot, so do not install by the tag.
