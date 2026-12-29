@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { validate } from '../src/index.mjs';
 import { Months, run } from './months.mjs';
 import { Copy, DAY, EPAPER, FILE } from './store.mjs';
-import { newRules } from './web.mjs';
+import { BASE, hiding, limits, newRules } from './web.mjs';
 
 const COLLECTION = `${EPAPER}/collection.json`;
 const MONTH = 'year=2026/month=12';
@@ -56,13 +56,27 @@ test('a Collection that stopped is a fault, also while new files come', async ()
   }
 });
 
-test('the margin is 30 minutes before the time of the run, and a file of a far future has none', async () => {
+test('a board clock that is hours ahead does not hide a Collection that stopped', async () => {
+  // The files end up to 8 hours after the run, so each of the newest 24 is newer than the run.
+  for (const options of [{}, REGISTRY]) {
+    const { report, rules } = await run(morning('0000'), { mode: 'json', now: '2026-12-29T01:59:54Z', ...options });
+    assert.ok(rules.includes('COL-003'), rules.join());
+    assert.equal(report.result, 'fail');
+  }
+});
+
+test('the margin is 30 minutes before and after the time of the run', async (t) => {
   const rules = async (now) => (await run(morning('0930'), { mode: 'json', now })).rules.filter((rule) => ['COL-003', 'CRL-008'].includes(rule));
   assert.deepEqual(await rules('2026-12-29T10:29:54.059Z'), ['CRL-008']);
   assert.deepEqual(await rules('2026-12-29T10:29:54.060Z'), ['COL-003']);
-  // The run starts just before the file ends, and one whole day before it.
-  assert.deepEqual(await rules('2026-12-29T09:59:50Z'), ['CRL-008']);
-  assert.deepEqual(await rules('2026-12-28T09:59:50Z'), ['COL-003']);
+  // The run starts before the file ends.
+  assert.deepEqual(await rules('2026-12-29T09:29:54.060Z'), ['CRL-008']);
+  assert.deepEqual(await rules('2026-12-29T09:29:54.059Z'), ['COL-003']);
+  // Exactly 30 minutes are within it.
+  const { store, end } = beforeLast(t);
+  store.json(COLLECTION, (d) => { d.updated = end; });
+  store.json(`${FILE}.json`, (d) => { d.properties.end_datetime = '2026-12-23T03:29:59Z'; });
+  for (const now of ['2026-12-23T03:59:59Z', '2026-12-23T02:59:59Z']) assert.deepEqual(ofCollection(await validate(store.root, { mode: 'json', now })), ['CRL-008'], now);
 });
 
 // The board has these three files of 03:00 to 03:29 and its Collection has the end of the second one.
@@ -105,4 +119,37 @@ test('the first file of a new template is no fault before the Collection has its
   const { end_datetime: updated } = JSON.parse(store.read(`${FILE}.json`)).properties;
   store.json(COLLECTION, (d) => { d.updated = updated; });
   assert.deepEqual(await at(SOON), ['COL-008']);
+});
+
+test('the template is judged by what the Collection can know', async (t) => {
+  const { store, end } = beforeLast(t);
+  const old = 'c'.repeat(64);
+  store.json(COLLECTION, (d) => { d.updated = end; });
+  // The new file has the template of the Collection and the older ones have another, such as after an update of the board.
+  const updated = new Copy(t);
+  updated.json(COLLECTION, (d) => { d.updated = end; });
+  for (const stem of [`${DAY}/data_0300`, `${DAY}/data_0300_02`]) updated.key(stem, 'opensensor', (d) => { d.template.sha256 = old; });
+  assert.deepEqual(ofCollection(await validate(updated.root, { now: SOON })), ['CRL-008']);
+  // Only the new file is checked, so there is none to compare the link with.
+  store.key(FILE, 'opensensor', (d) => { d.template.sha256 = old; });
+  assert.deepEqual(ofCollection(await validate(store.root, { now: SOON, maxFiles: 1 })), ['CRL-003', 'CRL-008']);
+  // An Item with no usable end is not compared with the extent. The template still says that it was not judged.
+  const unclear = new Copy(t);
+  unclear.json(COLLECTION, (d) => { d.updated = end; });
+  unclear.key(FILE, 'opensensor', (d) => { d.template.sha256 = old; });
+  unclear.json(`${FILE}.json`, (d) => { d.properties.end_datetime = 'x'; });
+  assert.deepEqual(ofCollection(await validate(unclear.root, { now: SOON })), ['CRL-008']);
+});
+
+test('a Collection that got the end of the file during the run has to fit it', async (t) => {
+  const { store, end } = beforeLast(t);
+  store.key(FILE, 'opensensor', (d) => { d.template.sha256 = 'b'.repeat(64); });
+  const before = JSON.stringify({ ...JSON.parse(store.read(COLLECTION)), updated: end });
+  const { fetcher } = hiding(store, /data_0315/);
+  let late = false;
+  const report = await validate(BASE, { now: SOON, limits, fetcher: (href, options) => {
+    if (href.endsWith('data_0315.json')) late = true;
+    return href.endsWith(COLLECTION) && !late ? new Response(before) : fetcher(href, options);
+  } });
+  assert.deepEqual(ofCollection(report), ['COL-008']);
 });

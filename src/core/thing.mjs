@@ -196,8 +196,10 @@ export const futureOf = (now) => {
 // Item, and that is no fault. A file waits for the end of its 15 minute window, so one that a restart cut short can end 15
 // minutes before its upload. The others are for the upload with its first tries again, after 30, 60, 120 and 240 seconds.
 const ON_ITS_WAY_MS = 1_800_000;
-// Whether a Collection of this updated can still get the file with this end, both in microseconds.
-const isOnItsWay = ({ now, future }, updated, end) => updated < end && end > (now - ON_ITS_WAY_MS) * 1000 && end <= future.latest * 1000;
+// Whether a Collection of this updated can still get the file with this end, both in microseconds. A file can come while the
+// run reads, so it can end after now. One that ends long after it has a wrong clock, which must not hide a Collection that
+// stopped.
+const isOnItsWay = ({ now }, updated, end) => updated < end && Math.abs(end - now * 1000) <= ON_ITS_WAY_MS * 1000;
 const ALL_FUTURE = 'no file was checked, since all that were found start more than one day after the time of the run';
 const isPart = ({ maxFiles, maxMonths }) => maxFiles !== undefined || maxMonths !== undefined;
 const isLater = (path, edge) => path.slice(0, edge.length) > edge.slice(0, path.length);
@@ -520,7 +522,8 @@ const checkPair = async (run, store, stem, { listed, linked, hint, late }) => {
   return pair;
 };
 
-// The Collection against all File Items that were read. One that it can still get is not compared, and the run says so.
+// The Collection against all File Items that were read. One that it can still get is compared by its start only, and the run
+// says so.
 const checkExtent = (run, store, pairs, listed) => {
   const { report, spec, collection, options, future, hasFuture } = run;
   const { microsOf } = spec.canonical;
@@ -537,7 +540,7 @@ const checkExtent = (run, store, pairs, listed) => {
   const start = collection.extent?.temporal?.interval?.[0]?.[0];
   const box = collection.extent?.spatial?.bbox?.[0];
   const [known, coming] = [false, true].map((is) => seen.filter(({ end }) => isOnItsWay(run, micros(updated), end) === is));
-  if (coming.length > 0) report.add('CRL-008', label, `${coming.at(-1).stem}.json is newer and ended at most ${ON_ITS_WAY_MS / 60_000} minutes before the run, so the board can still be about to write the Collection and the two were not compared`);
+  if (coming.length > 0) report.add('CRL-008', label, `${coming.at(-1).stem}.json is newer and ends within ${ON_ITS_WAY_MS / 60_000} minutes of the run, so the board can still be about to write the Collection and the two were not compared in full`);
   const late = known.filter(({ end }) => micros(updated) < end).reduce((a, b) => (a && a.end >= b.end ? a : b), undefined);
   if (late) report.add('COL-003', label, `${late.stem}.json ends later`, { expected: text(late.end), actual: updated });
   if (micros(start) > first.start) report.add('COL-004', label, `${first.stem}.json starts earlier`, { expected: text(first.start), actual: start });
@@ -588,9 +591,11 @@ const checkSeries = (run, store, pairs, again) => {
   const now = templateDigestOf(again) ?? digest;
   const fits = ({ facts }) => [digest, now].includes(facts.footer.template.sha256);
   if (fits(newestOf(ready))) return;
-  // The Collection can still get the link of a file that is on its way. checkExtent has said that it was not compared.
+  // The Collection can still get the link of a file that is on its way.
   const updated = typeof again?.updated === 'string' ? spec.canonical.microsOf(again.updated) : NaN;
   const known = ready.filter((p) => !isOnItsWay(run, updated, p.facts.end));
+  // checkExtent has said it already, but not of an Item whose end cannot be used.
+  if (known.length < ready.length) report.add('CRL-008', store.label('collection.json'), 'its template was not compared with that of a newer file, since the board can still be about to write the Collection');
   if (known.length === 0) return;
   const newest = newestOf(known);
   // A newer file can name a newer template, so without it nothing is known about the link.

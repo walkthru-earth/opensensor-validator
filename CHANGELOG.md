@@ -9,8 +9,8 @@ The rules, their severities, the shape of the report and the reads of a store ar
 ### A Collection that is on its way
 
 **The same store can get another result.** A board writes a File Item some seconds before its Collection, and a run between the
-two said `fail`. Now a File Item that ended at most 30 minutes before the time of the run, and after the `updated` of the
-Collection, is not compared with it.
+two said `fail`. Now a File Item that ends within 30 minutes before or after the time of the run, and after the `updated` of the
+Collection, gives none of the three findings below.
 
 - Such a run gives `OST-CRL-008` on `collection.json` and `incomplete`, where it gave `OST-COL-003`, `OST-COL-005` or
   `OST-COL-008` and `fail`. It is never a `pass`.

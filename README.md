@@ -125,13 +125,17 @@ day after the time of the run. It is a warning, since PROFILE.md has no MUST on 
 A board writes a data file, then its File Item and then the Collection. A run between the last two sees a File Item that the
 Collection does not know yet, which is no fault.
 
-- A File Item is on its way when it ends after the `updated` of the Collection and at most 30 minutes before the time of the
-  run. It is not compared with the Collection. `OST-CRL-008` on `collection.json` names it, and the run is `incomplete`.
+- A File Item is on its way when it ends after the `updated` of the Collection and within 30 minutes before or after the time
+  of the run. It then gives no `OST-COL-003`, `OST-COL-005` or `OST-COL-008`. `OST-CRL-008` on `collection.json` names the
+  newest one, and the run is `incomplete`. `OST-COL-004` still looks at its start.
 - All other File Items are compared as usual. So a board that writes File Items and no longer its Collection gives
   `OST-COL-003` as soon as one of them ended more than 30 minutes before the run.
-- `OST-COL-005` and `OST-COL-008` follow the same rule, for a new place or a new board template. When the Collection has the
-  end of the File Item, it was written after it and has to fit at once.
-- A File Item that ends more than one day after the time of the run is never on its way.
+- With `--max-files 1` or `2` all files that are checked can be on their way. Such a run then stays `incomplete` for a board
+  whose Collection has stopped, so use a larger number to find that.
+- `OST-COL-005` is for a new place and `OST-COL-008` for a new board template. When the Collection has the end of the File
+  Item, it was written after it and has to fit at once.
+- A File Item that ends more than 30 minutes after the time of the run is never on its way. So a clock that runs hours ahead
+  does not hide a Collection that has stopped. A run in the gap of such a board can still give `OST-COL-003`.
 - Only the end of the File Item counts, and not when it was uploaded. A board that sends files of some hours after it was
   offline writes its Collection after the last one. Until then a run can still give `OST-COL-003`.
 
