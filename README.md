@@ -67,6 +67,7 @@ These give `incomplete`. None of them can be lowered with `--severity`.
   also answers 403 for a missing object when a reader may not list the bucket, so a missing file on such a store gives
   `incomplete` and not `fail`.
 - `OST-CRL-002` and `OST-CRL-008`, a limit of the tool was met. That says nothing bad about the store.
+- `OST-CRL-008` on `collection.json` also says that the board can still be about to write it, see below.
 - `OST-CRL-009`, there was nothing to check, no Thing or a Thing with no data file.
 - `OST-CRL-010`, a check stopped on a value it did not expect.
 - `OST-CRL-011`, a local folder holds a symbolic link or a special file.
@@ -120,6 +121,19 @@ day after the time of the run. It is a warning, since PROFILE.md has no MUST on 
 - When they were left out, `OST-SER-004` is not reported, since one of them can have the missing counter. `OST-LNK-005` is not
   reported when `updated` is more than one day after the time of the run. A template link that does not fit the newest file
   that was checked gives `OST-CRL-008` and not `OST-COL-008`.
+
+A board writes a data file, then its File Item and then the Collection. A run between the last two sees a File Item that the
+Collection does not know yet, which is no fault.
+
+- A File Item is on its way when it ends after the `updated` of the Collection and at most 30 minutes before the time of the
+  run. It is not compared with the Collection. `OST-CRL-008` on `collection.json` names it, and the run is `incomplete`.
+- All other File Items are compared as usual. So a board that writes File Items and no longer its Collection gives
+  `OST-COL-003` as soon as one of them ended more than 30 minutes before the run.
+- `OST-COL-005` and `OST-COL-008` follow the same rule, for a new place or a new board template. When the Collection has the
+  end of the File Item, it was written after it and has to fit at once.
+- A File Item that ends more than one day after the time of the run is never on its way.
+- Only the end of the File Item counts, and not when it was uploaded. A board that sends files of some hours after it was
+  offline writes its Collection after the last one. Until then a run can still give `OST-COL-003`.
 
 The report holds at most 1000 findings of one rule for each kind of document, so a host with many broken Catalogs never
 hides a fault of a board. Above that limit the first finding of each Thing is still held, so a Thing with very many
@@ -344,7 +358,7 @@ This table is the whole contract. No other file of the package can be imported b
 | `list` | `true` | Ask a web store for a listing |
 | `maxFiles` | all | Only the newest files of each Thing. `partial` is true when that leaves a file out. Files that start more than one day after `now` are never among them |
 | `maxMonths` | all | Only the newest months of each Thing. `partial` is true when that leaves a month out. `maxFiles` then picks from these months |
-| `now` | the clock | The time of the run for `OST-NAM-004`, as UTC text such as `'2026-12-26T12:00:00Z'` |
+| `now` | the clock | The time of the run for `OST-NAM-004` and for a Collection that is on its way, as UTC text such as `'2026-12-26T12:00:00Z'` |
 | `severity` | `{}` | Another severity by rule id |
 | `allowHosts` | `[]` | Hosts that a redirect may lead to |
 | `limits` | `LIMITS` | Any of the limits that `LIMITS` names, such as `totalMs`, `requestMs`, `totalBytes` and `concurrency` |

@@ -192,6 +192,12 @@ export const futureOf = (now) => {
   const [, year, month, day, hour, minute] = /^(\d+)-(\d\d)-(\d\d)T(\d\d):(\d\d)/.exec(new Date(Math.floor(latest / WINDOW_MS) * WINDOW_MS).toISOString());
   return { latest, edge: `year=${year}/month=${month}/day=${day}/data_${hour}${minute}` };
 };
+// A board writes a data file, its File Item and then the Collection. So for some time the Collection does not know a new File
+// Item, and that is no fault. A file waits for the end of its 15 minute window, so one that a restart cut short can end 15
+// minutes before its upload. The others are for the upload with its first tries again, after 30, 60, 120 and 240 seconds.
+const ON_ITS_WAY_MS = 1_800_000;
+// Whether a Collection of this updated can still get the file with this end, both in microseconds.
+const isOnItsWay = ({ now, future }, updated, end) => updated < end && end > (now - ON_ITS_WAY_MS) * 1000 && end <= future.latest * 1000;
 const ALL_FUTURE = 'no file was checked, since all that were found start more than one day after the time of the run';
 const isPart = ({ maxFiles, maxMonths }) => maxFiles !== undefined || maxMonths !== undefined;
 const isLater = (path, edge) => path.slice(0, edge.length) > edge.slice(0, path.length);
@@ -514,8 +520,9 @@ const checkPair = async (run, store, stem, { listed, linked, hint, late }) => {
   return pair;
 };
 
-// The Collection against all File Items that were read.
-const checkExtent = ({ report, spec, collection, options, future, hasFuture }, store, pairs, listed) => {
+// The Collection against all File Items that were read. One that it can still get is not compared, and the run says so.
+const checkExtent = (run, store, pairs, listed) => {
+  const { report, spec, collection, options, future, hasFuture } = run;
   const { microsOf } = spec.canonical;
   const label = store.label('collection.json');
   const micros = (text) => (typeof text === 'string' ? microsOf(text) : NaN);
@@ -529,10 +536,13 @@ const checkExtent = ({ report, spec, collection, options, future, hasFuture }, s
   const { updated } = collection;
   const start = collection.extent?.temporal?.interval?.[0]?.[0];
   const box = collection.extent?.spatial?.bbox?.[0];
-  if (micros(updated) < last.end) report.add('COL-003', label, `${last.stem}.json ends later`, { expected: text(last.end), actual: updated });
+  const [known, coming] = [false, true].map((is) => seen.filter(({ end }) => isOnItsWay(run, micros(updated), end) === is));
+  if (coming.length > 0) report.add('CRL-008', label, `${coming.at(-1).stem}.json is newer and ended at most ${ON_ITS_WAY_MS / 60_000} minutes before the run, so the board can still be about to write the Collection and the two were not compared`);
+  const late = known.filter(({ end }) => micros(updated) < end).reduce((a, b) => (a && a.end >= b.end ? a : b), undefined);
+  if (late) report.add('COL-003', label, `${late.stem}.json ends later`, { expected: text(late.end), actual: updated });
   if (micros(start) > first.start) report.add('COL-004', label, `${first.stem}.json starts earlier`, { expected: text(first.start), actual: start });
   if (isBox(box)) {
-    const out = seen.find(({ bbox }) => isBox(bbox) && !(box[0] <= bbox[0] + 1e-9 && box[1] <= bbox[1] + 1e-9 && box[2] >= bbox[2] - 1e-9 && box[3] >= bbox[3] - 1e-9));
+    const out = known.find(({ bbox }) => isBox(bbox) && !(box[0] <= bbox[0] + 1e-9 && box[1] <= bbox[1] + 1e-9 && box[2] >= bbox[2] - 1e-9 && box[3] >= bbox[3] - 1e-9));
     if (out) report.add('COL-005', label, `${out.stem}.json is outside`, { expected: out.bbox, actual: box });
   }
   // A file that was left out ends after the margin, so it can explain an updated after it and none before it.
@@ -547,7 +557,8 @@ const checkExtent = ({ report, spec, collection, options, future, hasFuture }, s
 };
 
 // The files of a Thing against each other. again is the Collection when it was read again, or the same one.
-const checkSeries = ({ report, spec, collection, hasFuture }, store, pairs, again) => {
+const checkSeries = (run, store, pairs, again) => {
+  const { report, spec, collection, hasFuture } = run;
   const files = pairs.filter((p) => p.facts?.start !== undefined).map((p) => p.facts).sort((a, b) => a.start - b.start || a.end - b.end);
   let latest;
   for (const file of files) {
@@ -572,14 +583,21 @@ const checkSeries = ({ report, spec, collection, hasFuture }, store, pairs, agai
   const ready = pairs.filter((p) => p.item && p.facts?.footer && p.facts.end !== undefined);
   const digest = templateDigestOf(collection);
   if (ready.length === 0 || digest === undefined) return;
-  const newest = spec.canonical.latestFile(ready.map((p) => ({ name: p.stem.slice(p.stem.lastIndexOf('/') + 1), window: p.facts.slot, end: p.facts.end, facts: p.facts })));
+  const newestOf = (some) => spec.canonical.latestFile(some.map((p) => ({ name: p.stem.slice(p.stem.lastIndexOf('/') + 1), window: p.facts.slot, end: p.facts.end, facts: p.facts })));
+  // A board can change its template between the two reads, so one that fits is enough.
+  const now = templateDigestOf(again) ?? digest;
+  const fits = ({ facts }) => [digest, now].includes(facts.footer.template.sha256);
+  if (fits(newestOf(ready))) return;
+  // The Collection can still get the link of a file that is on its way. checkExtent has said that it was not compared.
+  const updated = typeof again?.updated === 'string' ? spec.canonical.microsOf(again.updated) : NaN;
+  const known = ready.filter((p) => !isOnItsWay(run, updated, p.facts.end));
+  if (known.length === 0) return;
+  const newest = newestOf(known);
   // A newer file can name a newer template, so without it nothing is known about the link.
   const unread = (p) => !p.facts?.footer || p.facts.end === undefined || (p.hasItem && !p.item);
   if (pairs.some((p) => slotOf(p.stem) >= newest.facts.slot && unread(p))) return;
+  if (fits(newest)) return;
   const want = newest.facts.footer.template.sha256;
-  // A board can change its template between the two reads, so one that fits is enough.
-  const now = templateDigestOf(again) ?? digest;
-  if (want === digest || want === now) return;
   // A file that was left out is newer, and the link can be right for that one.
   if (hasFuture) report.add('CRL-008', store.label('collection.json'), 'its template was not judged, since it is not that of the newest file that was checked and files after the time of the run were left out');
   else report.add('COL-008', store.label('collection.json'), `the newest file is ${newest.facts.path}`, { expected: want, actual: now });

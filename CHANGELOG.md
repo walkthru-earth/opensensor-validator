@@ -4,8 +4,24 @@ What a caller sees. The pinned commit of stac-opensensor is in `spec.json`.
 
 ## Unreleased
 
-Only the text of `OST-NAM-004` changes, and only where a linked document or its data file is gone or could not be read. Rules,
-paths, severities, counts, results and the reads of a store are as before.
+The rules, their severities, the shape of the report and the reads of a store are as before.
+
+### A Collection that is on its way
+
+**The same store can get another result.** A board writes a File Item some seconds before its Collection, and a run between the
+two said `fail`. Now a File Item that ended at most 30 minutes before the time of the run, and after the `updated` of the
+Collection, is not compared with it.
+
+- Such a run gives `OST-CRL-008` on `collection.json` and `incomplete`, where it gave `OST-COL-003`, `OST-COL-005` or
+  `OST-COL-008` and `fail`. It is never a `pass`.
+- All other File Items are compared as before, so a Collection that stays behind is still `OST-COL-003`. The finding then names
+  the newest File Item that is not on its way.
+- The option `now` moves this too.
+
+### The text of `OST-NAM-004`
+
+It changes only where a linked document or its data file is gone or could not be read. Its paths, counts and results are as
+before.
 
 - The finding on one file now says that the linked File Item could not be read, when the listing does not have the file. Before
   it said that the file starts too late and, with `maxFiles` or `maxMonths`, that it was not looked into.

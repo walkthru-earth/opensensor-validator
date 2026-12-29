@@ -151,7 +151,7 @@ const checkStore = async (store, spec, given, { target, entry, folder, origins, 
   // The present for the whole run, from the caller or from the clock.
   const now = given.now ?? started;
   // places is where the Things are listed, and listed has the Things whose listing was read to the end.
-  const run = { report, spec, options: given, origins, future: futureOf(now), places: [], listed: new Set(), names: new RegExp(`^${spec.canonical.FILE_NAME}\\.(?:parquet|json)$`) };
+  const run = { report, spec, options: given, origins, now, future: futureOf(now), places: [], listed: new Set(), names: new RegExp(`^${spec.canonical.FILE_NAME}\\.(?:parquet|json)$`) };
   try {
     const isThing = entry === 'collection.json' || (entry === undefined && THING_FOLDER.test(folder));
     const found = isThing ? false : await checkRoot(run, store);
