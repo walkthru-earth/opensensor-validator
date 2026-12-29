@@ -20,6 +20,8 @@ report, the exports, the options and the needed Node version are those of v0.3.1
 
 - `OST-COL-001` also comes for a `storage:schemes` entry of the type `custom-s3` whose `platform` is not `http` or `https` with a
   host, an optional port and nothing after it. stac-opensensor has that check since its pull request 44.
+- `OST-COL-001` also comes for a `storage:schemes` entry whose `region` is not 1 to 32 lower case letters, digits and hyphens.
+  An entry with no `region` is fine. stac-opensensor has that check since its pull request 48.
 - For a file whose `opensensor` key is of another version, the rules that need a valid key say nothing, as before for any key
   that is not valid. These are `OST-ITM-008`, `OST-PQT-007`, `OST-PQT-010`, `OST-PQT-014`, `OST-PQT-015`, `OST-ROW-003`,
   `OST-SER-002`, `OST-SER-003` and `OST-SER-004`, and `OST-COL-008` when such a file is the newest one. In deep mode

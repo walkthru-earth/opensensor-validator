@@ -71,6 +71,8 @@ const cases = [
   ['the glob names another Thing', (s) => s.json(collection, (d) => { d['partition:glob'] = d['partition:glob'].replace('thing=c8', 'thing=c7'); }), { json: ['COL-007', 'FIL-003'] }],
   ['the template link is old', (s) => s.json(collection, (d) => { d.links.find((l) => l.title === 'Board template')['file:checksum'] = `1220${'0'.repeat(64)}`; }), { header: ['COL-008', 'PQT-015'] }],
   ['the address of the store has a path', (s) => s.json(collection, (d) => { d['storage:schemes'].upload.platform += '/x'; }), { json: ['COL-001'] }],
+  ['the region of the store has capital letters', (s) => s.json(collection, (d) => { d['storage:schemes'].upload.region = 'US-West-2'; }), { json: ['COL-001'] }],
+  ['the region of the store has 33 characters', (s) => s.json(collection, (d) => { d['storage:schemes'].upload.region = 'a'.repeat(33); }), { json: ['COL-001'] }],
   ['the thumbnail is missing', (s) => s.remove(`${EPAPER}/thumbnail.png`), { json: ['FIL-001'] }],
   ['a README.md is missing', (s) => s.remove(`${MONTH}/README.md`), { json: ['FIL-002'] }],
   ['an AGENTS.md lacks a section', (s) => s.write(`${EPAPER}/AGENTS.md`, s.read(`${EPAPER}/AGENTS.md`).toString().replace('## Quality', '## Other')), { json: ['FIL-003'] }],
