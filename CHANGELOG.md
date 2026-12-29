@@ -29,6 +29,18 @@ report, the exports, the options and the needed Node version are those of v0.3.1
   of `OST-PAR-002`.
 - A document of another version gives no `OST-DOC-003` for the schemas of that version, since the sentence above names it.
 
+### A Collection that is on its way
+
+**The same store can get another result.** A board writes a File Item some seconds before its Collection, and a run between the
+two said `fail`. Now a File Item that ends within 30 minutes before or after the time of the run, and after the `updated` of the
+Collection, gives none of the three findings below.
+
+- Such a run gives `OST-CRL-008` on `collection.json` and `incomplete`, where it gave `OST-COL-003`, `OST-COL-005` or
+  `OST-COL-008` and `fail`. It is never a `pass`.
+- All other File Items are compared as before, so a Collection that stays behind is still `OST-COL-003`. The finding then names
+  the newest File Item that is not on its way.
+- The option `now` moves this too.
+
 ### The text of `OST-NAM-004`
 
 Only its text changes, and only where a linked document or its data file is gone or could not be read. Paths, counts and results

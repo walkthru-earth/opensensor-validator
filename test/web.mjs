@@ -45,3 +45,10 @@ export const server = (store, { list = true, range = true, pageSize = 7, special
   };
   return { fetcher, seen };
 };
+
+// A listing without some of the objects, such as one from before they were written.
+export const hiding = (store, hidden) => {
+  const old = { files: () => store.files().filter((path) => !hidden.test(path)), read: (path) => store.read(path) };
+  const [now, before] = [server(store, { pageSize: 1000 }), server(old, { pageSize: 1000 })];
+  return { seen: now.seen, fetcher: (href, options) => (new URL(href).searchParams.has('list-type') ? before : now).fetcher(href, options) };
+};
