@@ -8,7 +8,7 @@ import { isSameFolder, listMonth, listThing, listingOf, placeIn } from '../src/c
 import { validate } from '../src/index.mjs';
 import { Months, monthsBack, run } from './months.mjs';
 import { CORES3, EPAPER, Copy, DAY, FILE, MONTH, spec } from './store.mjs';
-import { BASE, HOST, PREFIX, limits, newRules, server } from './web.mjs';
+import { BASE, HOST, PREFIX, hiding, limits, newRules, server } from './web.mjs';
 
 test('the names of a listing do not keep its pages in memory', async () => {
   setFlagsFromString('--expose_gc');
@@ -127,12 +127,6 @@ test('very many missing documents cost 20 reads and are all named', async (t) =>
   }
 });
 
-// A listing without some of the objects, such as one from before they were written.
-const hiding = (store, hidden) => {
-  const old = { files: () => store.files().filter((path) => !hidden.test(path)), read: (path) => store.read(path) };
-  const [now, before] = [server(store, { pageSize: 1000 }), server(old, { pageSize: 1000 })];
-  return { seen: now.seen, fetcher: (href, options) => (new URL(href).searchParams.has('list-type') ? before : now).fetcher(href, options) };
-};
 const check = (store, hidden, options) => validate(BASE, { limits, fetcher: hiding(store, hidden).fetcher, ...options });
 
 test('the data file of a File Item that the listing does not have is checked like any other', async (t) => {
