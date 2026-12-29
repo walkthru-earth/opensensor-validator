@@ -5,7 +5,7 @@ What a caller sees. The pinned commit of stac-opensensor is in `spec.json`.
 ## v0.4.0
 
 This version checks stac-opensensor v0.2.0 and no longer v0.1.0. The rules with their ids and severities, the shape of the
-report, the exports, the options and the needed Node version are those of v0.3.1.
+report, the reads of a store, the exports, the options and the needed Node version are those of v0.3.1.
 
 ### What a caller must change
 
