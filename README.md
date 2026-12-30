@@ -181,6 +181,32 @@ result.
 `--json` prints the report and `--output <file>` writes it. Its schema is
 [schema/report.schema.json](schema/report.schema.json).
 
+## Where a Thing is and was
+
+The owner of a fixed Thing can move it. It stays fixed, its Collection keeps one box over all cells it was ever in, and only its
+File Items say when it was in which cell. `places` in the report puts them together.
+
+```json
+{
+  "path": "thing=<uuid>/collection.json",
+  "stays": [
+    { "grid_code": "H3-883e62b129fffff", "start": "2026-12-23T03:08:52.580126Z", "end": "2026-12-28T14:33:12.736277Z", "files": 530 },
+    { "grid_code": "H3-883e62b167fffff", "start": "2026-12-28T14:33:22.736276Z", "end": "2026-12-30T09:44:54.382337Z", "files": 177 }
+  ],
+  "stays_left_out": 0
+}
+```
+
+- The File Items are sorted by their start and then by their end. Files that follow each other with the same cell are one stay.
+- **The last stay is where the Thing is now**, as far as the files that were read say. Do not take the middle of the
+  Collection extent for it.
+- Each change of the cell is a movement, also one back to an old cell. A wrong cell that the owner corrected looks the same.
+- With `--max-files` or `--max-months` only the files that were read count. The last stay is still the newest one, and the
+  first one can have begun earlier. A full run gives the whole history.
+- A moving Thing is not in the list. Neither is a Thing with no File Item that names a resolution 8 cell and its times.
+- It holds the newest 100 stays of a Thing, and `stays_left_out` counts the older ones. It holds at most 1000 Things.
+- It is no check and changes neither the findings nor the result. The text output does not show it.
+
 ## A store of another version
 
 A board never changes a file that is finished, so a store can hold files of an older version of stac-opensensor. This tool
