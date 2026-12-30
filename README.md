@@ -200,8 +200,11 @@ File Items say when it was in which cell. `places` in the report puts them toget
 - It is for a Thing whose Collection says `fixed`. The File Items are sorted by their start and then by their end, as instants,
   and then by their id. Files that follow each other with the same cell are one stay.
 - **The last stay is where the Thing is now, when the newest files were read.** With `complete` false they can be missing, such
-  as when a limit was met or a month gave no answer, and the last stay can then be an old place. It is the present one when its
-  `end` is not before the `updated` of the Collection. Do not take the middle of the Collection extent for it.
+  as when a limit was met or a month gave no answer, and the last stay can then be an old place. With `complete` true it can be
+  old too, when the newest file has no File Item or one that names no usable cell, which a finding then says.
+- Its `end` is at or after the `updated` of the Collection when no newer file is known, compared as instants. An earlier `end`
+  is no proof that it is old. After a failed read this can still be wrong for the short time before the board writes its
+  Collection. Do not take the middle of the Collection extent for the present place.
 - Each change of the cell is a movement, also one back to an old cell. A wrong cell that the owner corrected looks the same.
 - **The list is the whole history only when `complete` is true and `partial` is false.** With `--max-files` or `--max-months`
   only the files that were read count, so the first stay can have begun earlier.
