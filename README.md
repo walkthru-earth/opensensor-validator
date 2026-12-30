@@ -181,6 +181,41 @@ result.
 `--json` prints the report and `--output <file>` writes it. Its schema is
 [schema/report.schema.json](schema/report.schema.json).
 
+## Where a Thing is and was
+
+The owner of a fixed Thing can move it. It stays fixed, its Collection keeps one box over all cells it was ever in, and only its
+File Items say when it was in which cell. `places` in the report puts them together.
+
+```json
+{
+  "path": "thing=<uuid>/collection.json",
+  "stays": [
+    { "grid_code": "H3-883e62b129fffff", "start": "2026-12-23T03:08:52.580126Z", "end": "2026-12-28T14:33:12.736277Z", "files": 530 },
+    { "grid_code": "H3-883e62b167fffff", "start": "2026-12-28T14:33:22.736276Z", "end": "2026-12-30T09:44:54.382337Z", "files": 177 }
+  ],
+  "stays_left_out": 0
+}
+```
+
+- It is for a Thing whose Collection says `fixed`. The File Items are sorted by their start and then by their end, as instants,
+  and then by their id. Files that follow each other with the same cell are one stay.
+- **The last stay is where the Thing is now, when the newest files were read.** With `complete` false they can be missing, such
+  as when a limit was met or a month gave no answer, and the last stay can then be an old place. With `complete` true it can be
+  old too, when the newest file has no File Item or one that names no usable cell, which a finding then says.
+- Its `end` is at or after the `updated` of the Collection when no newer file is known, compared as instants. An earlier `end`
+  is no proof that it is old. After a failed read this can still be wrong for the short time before the board writes its
+  Collection. Do not take the middle of the Collection extent for the present place.
+- Each change of the cell is a movement, also one back to an old cell. A wrong cell that the owner corrected looks the same.
+- **The list is the whole history only when `complete` is true and `partial` is false.** With `--max-files` or `--max-months`
+  only the files that were read count, so the first stay can have begun earlier.
+- A gap between two files with the same cell is no movement. A time when the Thing was set to moving is no stay, and it ends
+  the one before it.
+- A Thing whose Collection says `moving` is not in the list. Neither is a Thing with no File Item that names a resolution 8 cell and its times.
+- When the clock of a board was set back, the last stay can be the old place until the times have caught up.
+- It holds the newest 100 stays of a Thing, and `stays_left_out` counts the older ones. It holds at most 1000
+  Things, and `places_left_out` counts the others.
+- It is no check and changes neither the findings nor the result. The text output does not show it.
+
 ## A store of another version
 
 A board never changes a file that is finished, so a store can hold files of an older version of stac-opensensor. This tool

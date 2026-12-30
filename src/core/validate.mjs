@@ -2,6 +2,7 @@
 import pkg from '../../package.json' with { type: 'json' };
 import { Budget, HttpStore, LIMITS, NoListing, NotAFile, Stopped, TooLarge, Unread, isPublicHttps } from './http.mjs';
 import { isSameFolder, listThings, placeIn } from './listing.mjs';
+import { Places } from './places.mjs';
 import { Report, severitiesOf, show } from './report.mjs';
 import { MODES } from './rules.mjs';
 import { attempt, checkMarkdown, checkThing, futureOf, readDocument } from './thing.mjs';
@@ -150,8 +151,9 @@ const checkStore = async (store, spec, given, { target, entry, folder, origins, 
   const started = Date.now();
   // The present for the whole run, from the caller or from the clock.
   const now = given.now ?? started;
-  // places is where the Things are listed, and listed has the Things whose listing was read to the end.
-  const run = { report, spec, options: given, origins, now, future: futureOf(now), places: [], listed: new Set(), names: new RegExp(`^${spec.canonical.FILE_NAME}\\.(?:parquet|json)$`) };
+  // places is where the Things are listed, and listed has the Things whose listing was read to the end. stays has the cells
+  // of the File Items, for the member places of the report.
+  const run = { report, spec, options: given, origins, now, future: futureOf(now), places: [], stays: new Places(spec.canonical), listed: new Set(), names: new RegExp(`^${spec.canonical.FILE_NAME}\\.(?:parquet|json)$`) };
   try {
     const isThing = entry === 'collection.json' || (entry === undefined && THING_FOLDER.test(folder));
     const found = isThing ? false : await checkRoot(run, store);
@@ -176,6 +178,7 @@ const checkStore = async (store, spec, given, { target, entry, folder, origins, 
     started: new Date(started).toISOString(),
     duration_ms: Date.now() - started,
     transfer: { requests: budget.requests, bytes: budget.bytes },
+    ...run.stays.finish(),
   });
 };
 

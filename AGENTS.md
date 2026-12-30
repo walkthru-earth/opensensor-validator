@@ -16,6 +16,7 @@ A command and a library that check an OpenSensor store. Read [README.md](README.
 | `src/core/parquet.mjs` | Footer and rows through hyparquet |
 | `src/core/http.mjs`, `src/core/listing.mjs` | Web reads with limits, and the anonymous S3 listing |
 | `src/core/report.mjs` | Findings, the report, the text output |
+| `src/core/places.mjs` | The member `places` of the report, where each fixed Thing was. It is no check |
 | `src/node/` | The local folder and the loader of `vendor/` |
 | `schema/report.schema.json` | The contract of the JSON report |
 | `CHANGELOG.md` | What changed for a caller, by version. The first version there is that of `package.json`, below the part `Unreleased` |
@@ -27,6 +28,7 @@ A command and a library that check an OpenSensor store. Read [README.md](README.
 | `test/future.test.mjs` | The rule `OST-NAM-004` and the option `now`. A test with a date after 2026 gives `now`, so that no test needs the real clock |
 | `test/gap.test.mjs` | A File Item that is newer than the Collection, on its way or a fault |
 | `test/listed.test.mjs` | The field `listed` of a finding, with stores that answer 403 for a missing object |
+| `test/places.test.mjs` | The member `places`, on a Thing that moves and comes back and on Items that name no usable cell |
 | `test/months.test.mjs`, `test/months.mjs` | The option `maxMonths` and the limit of the findings, on a Thing of many months in memory |
 | `test/listing.test.mjs` | The memory of a long listing, and links that are newer than the listing |
 | `test/version.test.mjs` | Stores of another version of stac-opensensor than the pinned one, and the bytes of the made fixture |

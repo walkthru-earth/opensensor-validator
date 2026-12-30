@@ -4,8 +4,8 @@ What a caller sees. The pinned commit of stac-opensensor is in `spec.json`.
 
 ## v0.4.0
 
-This version checks stac-opensensor v0.2.0 and no longer v0.1.0. The rules with their ids and severities, the shape of the
-report, the reads of a store, the exports, the options and the needed Node version are those of v0.3.1.
+This version checks stac-opensensor v0.2.0 and no longer v0.1.0, and its report says where each fixed Thing was. The rules with
+their ids and severities, the reads of a store, the exports, the options and the needed Node version are those of v0.3.1.
 
 ### What a caller must change
 
@@ -15,6 +15,16 @@ report, the reads of a store, the exports, the options and the needed Node versi
 - **A store with files of both versions fails too**, as long as the run reads an older file. With `maxFiles` or `maxMonths` it
   passes when the Collection and the files that are read are of v0.2.0.
 - **A copy of the pins has to move.** The commit and `published` in `spec.json` are new.
+- **A copy of `report.schema.json` needs an update.** The report has the new members `places` and `places_left_out`, and the old
+  schema does not allow them.
+
+### Where a Thing is and was
+
+- **The report has the new members `places` and `places_left_out`.** For each fixed Thing it lists the stays, each with its
+  cell, its start, its end and its number of files, in the order of time. The last one is where the Thing is now, when its newest
+  files were read. Each change of the cell is a movement.
+- It comes from the File Items that the run reads anyway, so there are no more reads. It is no check, so no finding and no
+  result changes. See [Where a Thing is and was](README.md#where-a-thing-is-and-was).
 
 ### Results that can differ for the same store
 

@@ -17,8 +17,9 @@ const damage = (store) => {
   });
 };
 const OPTIONS = [{ mode: 'json' }, { mode: 'header' }, { mode: 'deep' }, { maxFiles: 1 }];
-// The time and the address of a run, the tool and its pin are not what the store gives.
-const stable = ({ tool, spec, target, now, started, duration_ms, ...rest }) => rest;
+// The time and the address of a run, the tool and its pin are not what the store gives. v0.1.0 had no places, which
+// test/places.test.mjs checks.
+const stable = ({ tool, spec, target, now, started, duration_ms, places, places_left_out, ...rest }) => rest;
 
 export const reportsOf = async (t, validate) => {
   const reports = {};
