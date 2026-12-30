@@ -96,6 +96,25 @@ test('a time when the Thing was moving ends a stay and is none itself', async (t
   assert.deepEqual(cells(await run(placed(t, [HOME, HOME, HOME], during(2)))), [[HOME, 2]]);
 });
 
+test('a Thing whose Collection does not say fixed has no place', async (t) => {
+  for (const mobility of ['moving', undefined, null]) {
+    const store = placed(t, [HOME, NEXT, HOME]);
+    store.json(`${EPAPER}/collection.json`, (doc) => { doc['opensensor:mobility'] = mobility; });
+    assert.equal(await run(store), undefined);
+  }
+});
+
+test('Items of the same start and end come in the order of their ids, and times compare as instants', async (t) => {
+  const same = (doc) => Object.assign(doc.properties, { start_datetime: '2026-12-23T03:00:00Z', end_datetime: '2026-12-23T03:10:00Z' });
+  for (const codes of [[HOME, NEXT, HOME], [NEXT, HOME, NEXT], [NEXT, NEXT, HOME]]) {
+    assert.deepEqual((await run(placed(t, codes, same))).stays.map((s) => s.grid_code), codes.filter((code, i) => code !== codes[i - 1]));
+  }
+  // As text the time with a fraction comes first.
+  const starts = ['2026-12-23T03:00:00.5Z', '2026-12-23T03:00:00Z', '2026-12-23T03:15:00Z'];
+  const store = placed(t, [HOME, NEXT, HOME], (doc, i) => Object.assign(doc.properties, { start_datetime: starts[i], end_datetime: '2026-12-23T03:20:00Z' }));
+  assert.deepEqual(cells(await run(store)), [[NEXT, 1], [HOME, 2]]);
+});
+
 test('a store with two Things names each one by the path of its Collection', async (t) => {
   const store = new Copy(t);
   const { places } = await validate(store.root, { mode: 'json', now: NOW });

@@ -197,7 +197,8 @@ File Items say when it was in which cell. `places` in the report puts them toget
 }
 ```
 
-- The File Items are sorted by their start and then by their end, as instants. Files that follow each other with the same cell are one stay.
+- It is for a Thing whose Collection says `fixed`. The File Items are sorted by their start and then by their end, as instants,
+  and then by their id. Files that follow each other with the same cell are one stay.
 - **The last stay is where the Thing is now**, as far as the files that were read say. Do not take the middle of the
   Collection extent for it.
 - Each change of the cell is a movement, also one back to an old cell. A wrong cell that the owner corrected looks the same.
@@ -205,7 +206,8 @@ File Items say when it was in which cell. `places` in the report puts them toget
   only the files that were read count. The last stay is still the newest one, and the first one can have begun earlier.
 - A gap between two files with the same cell is no movement. A time when the Thing was set to moving is no stay, and it ends
   the one before it.
-- A Thing that was always moving is not in the list. Neither is a Thing with no File Item that names a resolution 8 cell and its times.
+- A Thing whose Collection says `moving` is not in the list. Neither is a Thing with no File Item that names a resolution 8 cell and its times.
+- When the clock of a board was set back, the last stay can be the old place until the times have caught up.
 - It holds the newest 100 stays of a Thing, and `stays_left_out` counts the older ones. It holds at most 1000 Things.
 - It is no check and changes neither the findings nor the result. The text output does not show it.
 

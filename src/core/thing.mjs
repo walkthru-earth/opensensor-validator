@@ -446,7 +446,7 @@ const slotOf = (stem) => {
 const addItem = async (run, store, pair, item) => {
   run.report.counts.items += 1;
   Object.assign(pair, { hasItem: true, item });
-  run.stays.add(store.label('collection.json'), item);
+  if (run.collection?.['opensensor:mobility'] === 'fixed') run.stays.add(store.label('collection.json'), pair.stem, item);
   await attempt(run, store.label(`${pair.stem}.json`), undefined, () => checkItem(run, store, pair.stem, item));
 };
 

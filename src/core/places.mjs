@@ -19,8 +19,9 @@ export class Places {
 
   constructor(canonical) { this.#canonical = canonical; }
 
-  // path is that of the Collection in the report. Only the cell and the two times of the Item are kept.
-  add(path, item) {
+  // path is that of the Collection in the report, and stem that of the Item in its Thing. Only the cell and the two times of
+  // the Item are kept with it.
+  add(path, stem, item) {
     const props = item.properties;
     if (typeof props !== 'object' || props === null) return;
     const { 'opensensor:mobility': mobility, 'grid:code': cell, start_datetime: from, end_datetime: to } = props;
@@ -35,7 +36,7 @@ export class Places {
       this.#things.set(path, []);
     }
     // A Thing that was moving has no cell then. That is no stay, and it ends the one before it.
-    this.#things.get(path).push({ code: isMoving ? '' : cell, start, end });
+    this.#things.get(path).push({ code: isMoving ? '' : cell, start, end, stem });
   }
 
   // The reader rule of PROFILE.md, Location. A stay is a row of files with the same cell, in the order of time. So each
@@ -45,8 +46,9 @@ export class Places {
     return [...this.#things].map(([path, files]) => {
       const stays = [];
       let last;
-      // Two files of one start and end come in the order of their cells, so that the reads of a run never change the result.
-      for (const { code, start, end } of files.sort((a, b) => a.start - b.start || a.end - b.end || (a.code < b.code ? -1 : Number(a.code > b.code)))) {
+      // Two files of one start and end come in the order of their ids, which is that of their paths. So the order of the
+      // reads never changes the result.
+      for (const { code, start, end } of files.sort((a, b) => a.start - b.start || a.end - b.end || (a.stem < b.stem ? -1 : 1))) {
         if (code === '') last = undefined;
         else if (last?.code === code) Object.assign(last, { end: Math.max(last.end, end), files: last.files + 1 });
         else stays.push(last = { code, start, end, files: 1 });
