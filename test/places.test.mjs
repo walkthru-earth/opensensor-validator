@@ -7,7 +7,8 @@ import addFormats from 'ajv-formats';
 import { gridDisk } from 'h3-js';
 import { validate } from '../src/index.mjs';
 import { Months, monthsBack, run as runWeb } from './months.mjs';
-import { CORES3, Copy, DAY, EPAPER } from './store.mjs';
+import { Places } from '../src/core/places.mjs';
+import { CORES3, Copy, DAY, EPAPER, spec } from './store.mjs';
 
 const schema = JSON.parse(readFileSync(new URL('../schema/report.schema.json', import.meta.url), 'utf8'));
 const isReport = addFormats(new Ajv({ strict: false })).compile(schema);
@@ -71,7 +72,9 @@ test('an Item with no usable cell or time does not count, and does not stop the 
   for (const code of [undefined, null, 8, {}, [HOME], 'H3-', '883e62b129fffff', 'H3-873e62b12ffffff', 'H3-88ffffffffffffff', `${HOME}\n`, 'H3-883E62B129FFFFF']) {
     assert.deepEqual(cells(await run(placed(t, [HOME, code, HOME]))), [[HOME, 2]], String(code));
   }
-  for (const wrong of [{ start_datetime: null }, { end_datetime: 'x' }, { start_datetime: 5 }, { start_datetime: '2026-12-23T03:59:00Z', end_datetime: '2026-12-23T03:00:00Z' }]) {
+  for (const wrong of [{ start_datetime: null }, { end_datetime: 'x' }, { start_datetime: 5 }, { start_datetime: '+012026-12-23T03:00Z', end_datetime: '+012026-12-23T03:00Z' }, { start_datetime: '-000001-12-23T03:00Z' },
+    { start_datetime: '+275760-09-13T00:00.999999Z', end_datetime: '+275760-09-13T00:00.999999Z' }, { start_datetime: '2026-13-41T03:00:00Z' },
+    { end_datetime: '9999-12-31T23:59:59.999999Z' }, { start_datetime: '0000-01-01T00:00:00Z' }, { start_datetime: '2026-12-23T03:59:00Z', end_datetime: '2026-12-23T03:00:00Z' }]) {
     const store = placed(t, [HOME, NEXT, HOME], (doc, i) => { if (i === 1) Object.assign(doc.properties, wrong); });
     assert.deepEqual(cells(await run(store)), [[HOME, 2]], JSON.stringify(wrong));
   }
@@ -119,6 +122,17 @@ test('a store with two Things names each one by the path of its Collection', asy
   const store = new Copy(t);
   const { places } = await validate(store.root, { mode: 'json', now: NOW });
   assert.deepEqual(places.map(({ path }) => path), [CORES3, EPAPER].map((thing) => `${thing}/collection.json`));
+});
+
+test('a Thing that is added twice counts its files once, and Things with no stay use up no place', () => {
+  const places = new Places(spec.canonical);
+  const item = (mobility, cell) => ({ properties: { 'opensensor:mobility': mobility, 'grid:code': cell, start_datetime: '2026-12-23T03:00:00Z', end_datetime: '2026-12-23T03:10:00Z' } });
+  for (let i = 0; i < 1000; i += 1) places.add(`a${i}`, 'x', item('moving'));
+  for (let i = 0; i < 3; i += 1) places.add('b', 'x', item('fixed', HOME));
+  assert.deepEqual(places.finish(), { places: [{ path: 'b', stays: [{ grid_code: HOME, start: '2026-12-23T03:00:00Z', end: '2026-12-23T03:10:00Z', files: 1 }], stays_left_out: 0 }], places_left_out: 0 });
+  for (let i = 0; i < 1001; i += 1) places.add(`c${i}`, 'x', item('fixed', NEXT));
+  const { places: held, places_left_out: left } = places.finish();
+  assert.deepEqual([held.length, left], [1000, 2]);
 });
 
 test('a report holds the newest 100 stays of a Thing and counts the others', async (t) => {

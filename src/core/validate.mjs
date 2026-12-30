@@ -178,7 +178,7 @@ const checkStore = async (store, spec, given, { target, entry, folder, origins, 
     started: new Date(started).toISOString(),
     duration_ms: Date.now() - started,
     transfer: { requests: budget.requests, bytes: budget.bytes },
-    places: run.stays.finish(),
+    ...run.stays.finish(),
   });
 };
 

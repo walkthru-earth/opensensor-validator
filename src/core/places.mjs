@@ -4,8 +4,8 @@
 import { getResolution, isValidCell } from 'h3-js';
 import { clean } from './report.mjs';
 
-// A report holds the newest stays of a Thing up to MAX_STAYS and the first MAX_THINGS Things that have one. A store can
-// have any number of files with any cell, so without this the report has no limit.
+// A report holds the newest stays of a Thing up to MAX_STAYS and the first MAX_THINGS Things that have one, by path. A
+// store can have any number of files with any cell, so without this the report has no limit.
 const MAX_STAYS = 100;
 const MAX_THINGS = 1000;
 
@@ -29,26 +29,25 @@ export class Places {
     if (!isMoving && (mobility !== 'fixed' || !isCell(cell, this.#canonical.RESOLUTION))) return;
     if (typeof from !== 'string' || typeof to !== 'string') return;
     const [start, end] = [from, to].map((text) => this.#canonical.microsOf(text));
-    // Also false when one of them is no time.
-    if (!(start <= end)) return;
-    if (!this.#things.has(path)) {
-      if (this.#things.size >= MAX_THINGS) return;
-      this.#things.set(path, []);
-    }
-    // A Thing that was moving has no cell then. That is no stay, and it ends the one before it.
-    this.#things.get(path).push({ code: isMoving ? '' : cell, start, end, stem });
+    // Only times that a number holds to the microsecond, which reach to the year 2255. A later one can throw or get a year of
+    // more digits when it becomes text again. NaN is no time.
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end) return;
+    if (!this.#things.has(path)) this.#things.set(path, new Map());
+    // A Thing that was moving has no cell then. That is no stay, and it ends the one before it. By stem, since a root can
+    // link one Thing more than once.
+    this.#things.get(path).set(stem, { code: isMoving ? '' : cell, start, end, stem });
   }
 
   // The reader rule of PROFILE.md, Location. A stay is a row of files with the same cell, in the order of time. So each
   // change of the cell is a movement, and a return to an old cell is a stay of its own.
   finish() {
     const time = this.#canonical.rfc3339;
-    return [...this.#things].map(([path, files]) => {
+    const places = [...this.#things].map(([path, files]) => {
       const stays = [];
       let last;
       // Two files of one start and end come in the order of their ids, which is that of their paths. So the order of the
       // reads never changes the result.
-      for (const { code, start, end } of files.sort((a, b) => a.start - b.start || a.end - b.end || (a.stem < b.stem ? -1 : 1))) {
+      for (const { code, start, end } of [...files.values()].sort((a, b) => a.start - b.start || a.end - b.end || (a.stem < b.stem ? -1 : 1))) {
         if (code === '') last = undefined;
         else if (last?.code === code) Object.assign(last, { end: Math.max(last.end, end), files: last.files + 1 });
         else stays.push(last = { code, start, end, files: 1 });
@@ -59,5 +58,6 @@ export class Places {
         stays_left_out: Math.max(0, stays.length - MAX_STAYS),
       };
     }).filter(({ stays }) => stays.length > 0).sort((a, b) => (a.path < b.path ? -1 : Number(a.path > b.path)));
+    return { places: places.slice(0, MAX_THINGS), places_left_out: Math.max(0, places.length - MAX_THINGS) };
   }
 }

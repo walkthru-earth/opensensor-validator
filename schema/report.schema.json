@@ -3,7 +3,7 @@
   "title": "Validator report",
   "description": "What --json prints and validate() returns. New members can be added. A member of this list keeps its meaning within one major version.",
   "type": "object",
-  "required": ["tool", "spec", "target", "mode", "listing", "now", "started", "duration_ms", "transfer", "places", "result", "complete", "partial", "severity_changes", "counts", "summary", "findings_left_out", "findings"],
+  "required": ["tool", "spec", "target", "mode", "listing", "now", "started", "duration_ms", "transfer", "places", "places_left_out", "result", "complete", "partial", "severity_changes", "counts", "summary", "findings_left_out", "findings"],
   "additionalProperties": false,
   "definitions": {
     "count": { "type": "integer", "minimum": 0 },
@@ -35,7 +35,7 @@
       "properties": { "requests": { "$ref": "#/definitions/count" }, "bytes": { "$ref": "#/definitions/count" } }
     },
     "places": {
-      "description": "Where each fixed Thing was, from the grid:code and the times of the File Items that were read, by path of the Collection. A Thing with no such Item is not here, and neither is one whose Collection does not say fixed. It is no check and changes no result. It is the whole history only when complete is true and partial is false. With maxFiles or maxMonths it speaks only of the files that were read, so the last stay is still the newest one, and the first one can have begun earlier. At most 1000 Things.",
+      "description": "Where each fixed Thing was, from the grid:code and the times of the File Items that were read, by path of the Collection. A Thing with no such Item is not here, and neither is one whose Collection does not say fixed. It is no check and changes no result. It is the whole history only when complete is true and partial is false. With maxFiles or maxMonths it speaks only of the files that were read, so the first stay can have begun earlier. When complete is false, the newest files can be among those that were not read, and then the last stay can be an old place. At most 1000 Things.",
       "type": "array",
       "items": {
         "type": "object",
@@ -44,7 +44,7 @@
         "properties": {
           "path": { "description": "The Collection, written like the path of a finding.", "type": "string" },
           "stays": {
-            "description": "In the order of time, so the last one is the present place. Files that follow each other with the same cell are one stay. Each change of the cell is a movement, and a return to an old cell is a stay of its own. The newest 100.",
+            "description": "In the order of time, so the last one is the present place when the newest files were read. Files that follow each other with the same cell are one stay. Each change of the cell is a movement, and a return to an old cell is a stay of its own. The newest 100.",
             "type": "array",
             "minItems": 1,
             "maxItems": 100,
@@ -64,6 +64,7 @@
         }
       }
     },
+    "places_left_out": { "description": "How many Things with a stay are not in places.", "$ref": "#/definitions/count" },
     "result": {
       "description": "fail when a rule with severity error found a fault, else incomplete when complete is false, else pass. The exit codes are 1, 2 and 0.",
       "enum": ["pass", "fail", "incomplete"]

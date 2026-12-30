@@ -18,8 +18,9 @@ their ids and severities, the reads of a store, the exports, the options and the
 
 ### Where a Thing is and was
 
-- **The report has the new member `places`.** For each fixed Thing it lists the stays, each with its cell, its start, its end and
-  its number of files, in the order of time. The last one is where the Thing is now. Each change of the cell is a movement.
+- **The report has the new members `places` and `places_left_out`.** For each fixed Thing it lists the stays, each with its cell, its start, its end and
+  its number of files, in the order of time. The last one is where the Thing is now,
+  when its newest files were read. Each change of the cell is a movement.
 - It comes from the File Items that the run reads anyway, so there are no more reads. It is no check, so no finding and no
   result changes. See [Where a Thing is and was](README.md#where-a-thing-is-and-was).
 
