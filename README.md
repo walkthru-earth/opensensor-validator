@@ -197,13 +197,15 @@ File Items say when it was in which cell. `places` in the report puts them toget
 }
 ```
 
-- The File Items are sorted by their start and then by their end. Files that follow each other with the same cell are one stay.
+- The File Items are sorted by their start and then by their end, as instants. Files that follow each other with the same cell are one stay.
 - **The last stay is where the Thing is now**, as far as the files that were read say. Do not take the middle of the
   Collection extent for it.
 - Each change of the cell is a movement, also one back to an old cell. A wrong cell that the owner corrected looks the same.
-- With `--max-files` or `--max-months` only the files that were read count. The last stay is still the newest one, and the
-  first one can have begun earlier. A full run gives the whole history.
-- A moving Thing is not in the list. Neither is a Thing with no File Item that names a resolution 8 cell and its times.
+- **The list is the whole history only when `complete` is true and `partial` is false.** With `--max-files` or `--max-months`
+  only the files that were read count. The last stay is still the newest one, and the first one can have begun earlier.
+- A gap between two files with the same cell is no movement. A time when the Thing was set to moving is no stay, and it ends
+  the one before it.
+- A Thing that was always moving is not in the list. Neither is a Thing with no File Item that names a resolution 8 cell and its times.
 - It holds the newest 100 stays of a Thing, and `stays_left_out` counts the older ones. It holds at most 1000 Things.
 - It is no check and changes neither the findings nor the result. The text output does not show it.
 

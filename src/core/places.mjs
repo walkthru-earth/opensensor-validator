@@ -22,9 +22,11 @@ export class Places {
   // path is that of the Collection in the report. Only the cell and the two times of the Item are kept.
   add(path, item) {
     const props = item.properties;
-    if (typeof props !== 'object' || props === null || props['opensensor:mobility'] !== 'fixed') return;
-    const { 'grid:code': code, start_datetime: from, end_datetime: to } = props;
-    if (!isCell(code, this.#canonical.RESOLUTION) || typeof from !== 'string' || typeof to !== 'string') return;
+    if (typeof props !== 'object' || props === null) return;
+    const { 'opensensor:mobility': mobility, 'grid:code': cell, start_datetime: from, end_datetime: to } = props;
+    const isMoving = mobility === 'moving';
+    if (!isMoving && (mobility !== 'fixed' || !isCell(cell, this.#canonical.RESOLUTION))) return;
+    if (typeof from !== 'string' || typeof to !== 'string') return;
     const [start, end] = [from, to].map((text) => this.#canonical.microsOf(text));
     // Also false when one of them is no time.
     if (!(start <= end)) return;
@@ -32,26 +34,28 @@ export class Places {
       if (this.#things.size >= MAX_THINGS) return;
       this.#things.set(path, []);
     }
-    this.#things.get(path).push({ code, start, end });
+    // A Thing that was moving has no cell then. That is no stay, and it ends the one before it.
+    this.#things.get(path).push({ code: isMoving ? '' : cell, start, end });
   }
 
-  // A stay is a row of files with the same cell, in the order of time. So each change of the cell is a movement, and a
-  // return to an old cell is a stay of its own.
+  // The reader rule of PROFILE.md, Location. A stay is a row of files with the same cell, in the order of time. So each
+  // change of the cell is a movement, and a return to an old cell is a stay of its own.
   finish() {
     const time = this.#canonical.rfc3339;
     return [...this.#things].map(([path, files]) => {
       const stays = [];
+      let last;
       // Two files of one start and end come in the order of their cells, so that the reads of a run never change the result.
       for (const { code, start, end } of files.sort((a, b) => a.start - b.start || a.end - b.end || (a.code < b.code ? -1 : Number(a.code > b.code)))) {
-        const last = stays.at(-1);
-        if (last?.code === code) Object.assign(last, { end: Math.max(last.end, end), files: last.files + 1 });
-        else stays.push({ code, start, end, files: 1 });
+        if (code === '') last = undefined;
+        else if (last?.code === code) Object.assign(last, { end: Math.max(last.end, end), files: last.files + 1 });
+        else stays.push(last = { code, start, end, files: 1 });
       }
       return {
         path: clean(path),
         stays: stays.slice(-MAX_STAYS).map(({ code, start, end, files: number }) => ({ grid_code: code, start: time(start), end: time(end), files: number })),
         stays_left_out: Math.max(0, stays.length - MAX_STAYS),
       };
-    }).sort((a, b) => (a.path < b.path ? -1 : Number(a.path > b.path)));
+    }).filter(({ stays }) => stays.length > 0).sort((a, b) => (a.path < b.path ? -1 : Number(a.path > b.path)));
   }
 }

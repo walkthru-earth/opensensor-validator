@@ -35,7 +35,7 @@
       "properties": { "requests": { "$ref": "#/definitions/count" }, "bytes": { "$ref": "#/definitions/count" } }
     },
     "places": {
-      "description": "Where each fixed Thing was, from the grid:code and the times of the File Items that were read, by path of the Collection. A Thing with no such Item is not here, and neither is a moving one. It is no check and changes no result. With maxFiles or maxMonths it speaks only of the files that were read, so the last stay is still the newest one, and the first one can have begun earlier. At most 1000 Things.",
+      "description": "Where each fixed Thing was, from the grid:code and the times of the File Items that were read, by path of the Collection. A Thing with no such Item is not here, and neither is one that was always moving. It is no check and changes no result. It is the whole history only when complete is true and partial is false. With maxFiles or maxMonths it speaks only of the files that were read, so the last stay is still the newest one, and the first one can have begun earlier. At most 1000 Things.",
       "type": "array",
       "items": {
         "type": "object",

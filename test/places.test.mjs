@@ -86,6 +86,16 @@ test('a moving Thing and a Thing with no Item have no place', async (t) => {
   assert.equal(await run(empty), undefined);
 });
 
+test('a time when the Thing was moving ends a stay and is none itself', async (t) => {
+  const during = (at) => (doc, i) => {
+    if (i !== at) return;
+    doc.properties['opensensor:mobility'] = 'moving';
+    delete doc.properties['grid:code'];
+  };
+  assert.deepEqual(cells(await run(placed(t, [HOME, HOME, HOME], during(1)))), [[HOME, 1], [HOME, 1]]);
+  assert.deepEqual(cells(await run(placed(t, [HOME, HOME, HOME], during(2)))), [[HOME, 2]]);
+});
+
 test('a store with two Things names each one by the path of its Collection', async (t) => {
   const store = new Copy(t);
   const { places } = await validate(store.root, { mode: 'json', now: NOW });
