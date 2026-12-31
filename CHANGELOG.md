@@ -12,6 +12,8 @@ report, the exports, the options and the needed Node version are those of v0.4.0
 
 - **Only the pin of this tool.** A copy of `report.schema.json` or of the pins in `spec.json` stays as it is.
 - **A broken store can go from `pass` to `fail`**, in the cases below. No board writes such a file or document.
+- **npm 12 needs one line more to install this tool**, `allow-git=root` in the `.npmrc` of your repo. This comes from npm and holds
+  for the older versions of this tool too. See [Use from another repo](README.md#use-from-another-repo).
 
 ### What is new
 
