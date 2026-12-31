@@ -224,11 +224,14 @@ file has the mobility of its own time.
 - The mobility of a File Item has to be the one in the footer of its own file. If not, `OST-ITM-008` is an error. The `json`
   mode reads no footer, so it cannot see this.
 - An older file that differs from the Collection is no fault.
-- The Collection names the mobility of the newest file. If not, `OST-COL-009` is a warning, since a board writes the file first
+- The Collection names the mobility of the newest file that has a File Item. If not, `OST-COL-009` is a warning, since a board writes the file first
   and the Collection after it. It alone never fails a store.
-- Nothing is said about the Collection when a newer file is on its way, could not be read or was left out as one of the future.
-- A file with no position has no File Item. When the newest files are such, the Collection can name their mobility or that of the
-  newest file with an Item.
+- Nothing is said about the Collection when a newer File Item is on its way or could not be read, or when files of the future
+  were left out.
+- A file with no position has no File Item, so it never counts here. A Thing that was fixed and now moves with no fix yet has
+  a Collection that says fixed until its first file with a position. One that says moving gives the warning.
+- This follows the text of stac-opensensor at commit `09ce47f9a49774e864fa040602e413642d253dd7`, which is newer than the pinned
+  one. The pinned text still says that a File Item has the mobility of the Collection.
 
 To find only the data of a time when the Thing was fixed, look at each File Item and not at the Collection.
 

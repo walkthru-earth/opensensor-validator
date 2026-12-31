@@ -24,8 +24,12 @@ and the needed Node version are those of v0.4.0.
   older data file `OST-PQT-008` after such a change, although nobody did anything wrong. Neither rule looks at the mobility now.
 - A File Item that names another mobility than the footer of its file is still the error `OST-ITM-008`, in `header` and `deep`
   mode. The `json` mode reads no footer, so it cannot compare the two.
-- **The new rule `OST-COL-009` is a warning.** It says that the Collection does not name the mobility of the newest file. A board
-  writes the file first and the Collection after it, and firmware v0.1.0 writes the new setting before the first file of it.
+- **The new rule `OST-COL-009` is a warning.** It says that the Collection does not name the mobility of the newest file that has a
+  File Item. A board writes the file first and the Collection after it, and firmware v0.1.0 writes the new setting before the
+  first file of it. A file with no position has no File Item and does not count.
+- **In this one point the tool is ahead of the commit of stac-opensensor that it pins.** The pinned text still says that a File
+  Item has the mobility of the Collection. The new text is at commit `09ce47f9a49774e864fa040602e413642d253dd7`, as
+  OD-2027-01-01-2.
 - See [A Thing that is fixed or moving](README.md#a-thing-that-is-fixed-or-moving).
 
 ### What is new in the packages

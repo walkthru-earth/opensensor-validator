@@ -1,5 +1,5 @@
 // The mobility of a Thing, fixed or moving. Each file has its own, in its footer and its File Item, and the two have to agree.
-// The Collection names that of the newest file, so the older files of a Thing that changed are no fault.
+// The Collection names that of the newest file with a File Item, so the older files of a Thing that changed are no fault.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { cellToLatLng, gridDisk } from 'h3-js';
@@ -115,16 +115,25 @@ test('a Collection that does not name the mobility of the newest file is a warni
   }
 });
 
-test('a Collection of a moving Thing fits while its newest files have no position', async (t) => {
-  for (const last of ['fixed', 'moving']) {
+test('a newer file with no position has no File Item and does not count for the Collection', async (t) => {
+  // The Thing was fixed, and now it moves and has no fix yet. A Collection that says moving is ahead of its latest file.
+  for (const [last, wanted] of [['fixed', ['PAR-003']], ['moving', ['COL-009', 'PAR-003']]]) {
     const store = new Copy(t);
+    const { end_datetime: updated } = JSON.parse(store.read(`${FILES[1]}.json`)).properties;
     await move(store, FILE, { hasFix: false });
     store.remove(`${FILE}.json`);
     store.json(`${DAY.replace(/\/day=.*/, '')}/catalog.json`, (doc) => { doc.links = doc.links.filter((l) => !l.href.endsWith('data_0315.json')); });
-    setCollection(store, last);
+    setCollection(store, last, (doc) => { doc.updated = updated; });
     for (const mode of MODES) {
-      const report = await check(store, { mode });
-      assert.deepEqual([newRules(report), report.summary.error], [['PAR-003'], 0], `${last} ${mode}`);
+      // Also some seconds after the file, since a board with no fix writes the next one every 15 minutes.
+      for (const now of [NOW, '2026-12-23T03:30:32Z']) {
+        const report = await check(store, { mode, now });
+        assert.deepEqual([newRules(report), report.result, exitCodeOf(report)], [wanted, 'pass', 0], `${last} ${mode} ${now}`);
+        if (last === 'fixed') continue;
+        const [{ severity, message, expected, actual }] = one(report, 'COL-009');
+        assert.deepEqual([severity, expected, actual], ['warning', 'fixed', 'moving']);
+        assert.match(message, /File Item is .*data_0300_02\.parquet$/);
+      }
     }
   }
 });
@@ -142,9 +151,11 @@ test('nothing is said about the mobility of the Collection when a newer file is 
   early.json(COLLECTION, (doc) => { doc.updated = updated; });
   // The newest file starts long after the run and was left out.
   const ahead = await thing(t, ['fixed', 'fixed', 'moving']);
-  for (const [store, options, known] of [[broken, {}, 'PQT-001'], [coming, { now: '2026-12-23T03:30:32Z' }, 'CRL-008'], [early, { now: '2026-12-23T03:30:32Z' }, 'CRL-008'], [ahead, { now: '2026-12-22T03:05:00Z', maxFiles: 5 }, 'NAM-004']]) {
-    const rules = newRules(await check(store, options));
-    assert.ok(rules.includes(known) && !rules.includes('COL-009'), `${known} ${rules}`);
+  for (const [store, options, known] of [[broken, {}, 'DOC-001'], [coming, { now: '2026-12-23T03:30:32Z' }, 'CRL-008'], [early, { now: '2026-12-23T03:30:32Z' }, 'CRL-008'], [ahead, { now: '2026-12-22T03:05:00Z', maxFiles: 5 }, 'NAM-004']]) {
+    for (const mode of MODES) {
+      const rules = newRules(await check(store, { mode, ...options }));
+      assert.ok(rules.includes(known) && !rules.includes('COL-009'), `${mode} ${known} ${rules}`);
+    }
   }
   assert.ok(newRules(await check(coming, { now: NOW })).includes('COL-009'));
 });

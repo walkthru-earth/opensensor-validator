@@ -609,9 +609,11 @@ const checkSeries = (run, store, pairs, again) => {
   else report.add('COL-008', store.label('collection.json'), `the newest file is ${newest.facts.path}`, { expected: want, actual: now });
 };
 
-// The mobility of the Collection against the newest file. A Thing can change from fixed to moving and back, and its finished
-// files stay as they are, so only the newest one counts. This is a warning, since a board writes the file first and the
-// Collection after it. So what cannot be judged here is left out and does not make the run incomplete. again is as above.
+// The mobility of the Collection against the newest file with a File Item, the latest file of PROFILE.md. A Thing can change
+// from fixed to moving and back, and its finished files stay as they are, so only that one counts. A file with no located row
+// has no Item and never counts, also when a Thing that moves and has no fix yet writes only such files. This is a warning,
+// since a board writes the file first and the Collection after it. So what cannot be judged here is left out and does not make
+// the run incomplete. again is as above.
 const mobilityOf = (value) => (['fixed', 'moving'].includes(value) ? value : undefined);
 const checkMobility = (run, store, pairs, again) => {
   const { report, spec, collection, hasFuture } = run;
@@ -620,25 +622,22 @@ const checkMobility = (run, store, pairs, again) => {
   // A file that was left out is newer, and the Collection can be right for that one.
   if (before === undefined || now === undefined || hasFuture) return;
   const updated = typeof again.updated === 'string' ? microsOf(again.updated) : NaN;
-  const files = pairs.map(({ stem, item, facts, hasItem }) => {
+  const files = pairs.filter(({ hasItem }) => hasItem).map(({ stem, item, facts }) => {
     const props = item?.properties;
     // The footer says it, and the File Item when there is no footer to use.
     const mobility = mobilityOf(facts?.footer?.thing.mobility ?? props?.['opensensor:mobility']);
     const end = facts?.end ?? (typeof props?.end_datetime === 'string' ? microsOf(props.end_datetime) : NaN);
-    return { name: stem.slice(stem.lastIndexOf('/') + 1), window: slotOf(stem), end, stem, mobility, item, isKnown: mobility !== undefined && !Number.isNaN(end) && !(hasItem && !item) };
+    return { name: stem.slice(stem.lastIndexOf('/') + 1), window: slotOf(stem), end, stem, mobility, isKnown: item !== undefined && mobility !== undefined && !Number.isNaN(end) };
   });
   // The board can still be about to write the Collection, or has written it with the word of a file that comes next.
   if (files.some(({ end }) => isOnItsWay(run, updated, end))) return;
   const known = files.filter((file) => file.isKnown);
-  const ready = known.filter((file) => file.item);
-  if (ready.length === 0) return;
-  // A file with no located row has no File Item. A Thing that moves and has no fix yet writes only such files, so its
-  // Collection can name the mobility of the newest one of them or that of the newest one with an Item.
-  const newest = latestFile(ready);
-  if ([newest, latestFile(known)].some(({ mobility }) => [before, now].includes(mobility))) return;
+  if (known.length === 0) return;
+  const newest = latestFile(known);
+  if ([before, now].includes(newest.mobility)) return;
   // Without a newer file nothing is known about the Collection.
   if (files.some((file) => !file.isKnown && file.window >= newest.window)) return;
-  report.add('COL-009', store.label('collection.json'), `the newest file is ${store.label(`${newest.stem}.parquet`)}`, { expected: newest.mobility, actual: now });
+  report.add('COL-009', store.label('collection.json'), `the newest file with a File Item is ${store.label(`${newest.stem}.parquet`)}`, { expected: newest.mobility, actual: now });
 };
 
 // The files that were read against the Collection and against each other.
