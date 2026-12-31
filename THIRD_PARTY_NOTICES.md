@@ -22,7 +22,7 @@ extensions and Portolan use the same file, byte for byte. None of these reposito
 | ajv | 8.20.0 | MIT |
 | ajv-formats | 3.0.1 | MIT |
 | h3-js | 4.5.0 | Apache-2.0 |
-| hyparquet | 1.32.0 | MIT |
-| hyparquet-writer, tests only | 0.18.0 | MIT |
+| hyparquet | 1.35.3 | MIT |
+| hyparquet-writer, tests only | 0.18.12 | MIT |
 
 `package-lock.json` has the packages these need.

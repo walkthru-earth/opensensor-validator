@@ -1110,6 +1110,48 @@ test('a long statistic is a limit and takes no time', async (t) => {
   assert.ok(!newRules(await validate(store.root)).includes('CRL-008'));
 });
 
+test('a time statistic with no bytes is a broken footer, also in a file that needs no Item', async (t) => {
+  const store = new Copy(t);
+  await store.rows(FILE, (rows) => {
+    for (const name of ['h3_cell_id', 'location_source', 'geometry']) rows[name].fill(null);
+  }, { item: false });
+  store.key(FILE, 'geo', (d) => { delete d.columns.geometry.bbox; });
+  store.remove(item);
+  store.json(`${MONTH}/catalog.json`, (d) => { d.links.pop(); });
+  assert.deepEqual(newRules(await validate(store.root)), ['PAR-003']);
+  const before = store.read(parquet);
+  // The end of the time column, as field 5 of its statistics. The writer has no way to leave out its bytes.
+  const from = before.length - 8 - before.readUInt32LE(before.length - 8);
+  const { max_value: last } = parquetMetadata(new Uint8Array(before), { parsers: { timestampFromMicroseconds: (us) => us }, geoparquet: false }).row_groups[0].columns[0].meta_data.statistics;
+  const bytes = Buffer.alloc(8);
+  bytes.writeBigInt64LE(last);
+  // The length of 8 and then the bytes. An older field can hold the same time before it.
+  const at = before.lastIndexOf(Buffer.concat([Buffer.from([8]), bytes]));
+  assert.ok(at > from);
+  const footer = Buffer.concat([before.subarray(from, at), Buffer.from([0]), before.subarray(at + 9, -8)]);
+  const length = Buffer.alloc(4);
+  length.writeUInt32LE(footer.length);
+  store.write(parquet, Buffer.concat([before.subarray(0, from), footer, length, Buffer.from('PAR1')]));
+  for (const mode of ['header', 'deep']) {
+    const report = await validate(store.root, { mode });
+    assert.deepEqual([newRules(report), report.result], [['PQT-001'], 'fail']);
+    assert.match(report.findings.find((f) => f.rule === 'OST-PQT-001').message, /event_time_utc_us have a time with no bytes/);
+  }
+});
+
+test('a byte order mark in front of a footer key or a column name is seen', async (t) => {
+  const store = new Copy(t);
+  store.footer(FILE, (m) => { const key = m.key_value_metadata.find((k) => k.key === 'opensensor'); key.value = `\ufeff${key.value}`; });
+  assert.ok(newRules(await validate(store.root)).includes('PQT-008'));
+  const other = new Copy(t);
+  other.footer(FILE, (m) => {
+    const name = `\ufeff${m.schema[1].name}`;
+    m.schema[1].name = name;
+    m.row_groups[0].columns[0].meta_data.path_in_schema = [name];
+  });
+  assert.ok(newRules(await validate(other.root)).includes('PQT-002'));
+});
+
 test('a footer with a number of a million bytes or a million levels takes no time', () => {
   const view = (bytes) => new DataView(Uint8Array.from(bytes).buffer);
   quick(1500, () => assert.throws(() => skimStruct(view([0x16, ...Array(1_000_000).fill(0xff), 0]), 0), /too long/));

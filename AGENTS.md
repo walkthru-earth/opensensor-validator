@@ -50,6 +50,8 @@ A command and a library that check an OpenSensor store. Read [README.md](README.
 - Run every check on a document inside `attempt`, so a throw is a finding on that document and hides nothing else.
 - Put a value of a document into a message with `show`, never in a bare template string. It can throw there.
 - hyparquet trusts the counts in a file. A new codec or encoding needs its check in `src/core/pages.mjs` first.
+- A new version of hyparquet can read a broken footer in another way and give no error. So before that upgrade compare the
+  reports of both versions on changed footers and pages, also for a file that has no File Item.
 - Read columns with `readColumn` of hyparquet and never with `parquetReadObjects`. That one can drop a promise, and when
   it fails the process ends without a report. Give it an element with no logical type, so that no parser of hyparquet
   makes objects from the values.

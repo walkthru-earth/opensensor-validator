@@ -160,6 +160,21 @@ export const checkShape = (metadata) => {
   if (rows !== count(metadata.num_rows)) broken(`the row groups hold ${rows} rows, the footer says ${metadata.num_rows}`);
 };
 
+// A time at the start or the end of a column that has no bytes. hyparquet gives it back as an empty list, which counts as the
+// number 0. In header mode nothing else sees that in a file without a File Item.
+const TIME = /^(DATE|TIMESTAMP_MILLIS|TIMESTAMP_MICROS)$/;
+export const checkTimes = (metadata) => {
+  const leaves = metadata.schema.slice(1);
+  for (const { columns } of metadata.row_groups) {
+    for (const [i, column] of columns.entries()) {
+      const leaf = leaves[i];
+      if (!TIME.test(leaf?.converted_type ?? '') && leaf?.logical_type?.type !== 'TIMESTAMP') continue;
+      const stats = column.meta_data?.statistics;
+      if ([stats?.min, stats?.max, stats?.min_value, stats?.max_value].some((v) => v?.length === 0)) broken(`the statistics of column ${leaf.name} have a time with no bytes`);
+    }
+  }
+};
+
 // The header that hyparquet reads for each type of page.
 const HEADERS = { DATA_PAGE: 'data_page_header', DATA_PAGE_V2: 'data_page_header_v2', DICTIONARY_PAGE: 'dictionary_page_header' };
 const ALL_HEADERS = [...Object.values(HEADERS), 'index_page_header'];

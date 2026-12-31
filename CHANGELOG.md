@@ -2,6 +2,15 @@
 
 What a caller sees. The pinned commit of stac-opensensor is in `spec.json`.
 
+## Unreleased
+
+hyparquet is 1.35.3. For the same store a result can differ in these cases, which no board writes.
+
+- A byte order mark in front of a footer key, its value or a column name is seen now. Such a key gives `OST-PQT-008` or
+  `OST-PQT-009`, and such a column gives `OST-PQT-002`. Before, the mark was dropped without a word.
+- The footer statistics of a DECIMAL or DATE column that has only a logical type are read as such. The wrong type was an
+  error before too, and more findings can stand beside it now.
+
 ## v0.4.0
 
 This version checks stac-opensensor v0.2.0 and no longer v0.1.0, and its report says where each fixed Thing was. The rules with
