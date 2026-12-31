@@ -27,6 +27,7 @@ A command and a library that check an OpenSensor store. Read [README.md](README.
 | `test/package.test.mjs` | The files of the npm package, its `exports`, and a run from the packed files alone |
 | `test/future.test.mjs` | The rule `OST-NAM-004` and the option `now`. A test with a date after 2026 gives `now`, so that no test needs the real clock |
 | `test/gap.test.mjs` | A File Item that is newer than the Collection, on its way or a fault |
+| `test/mobility.test.mjs` | A Thing that changes between fixed and moving, and a file whose footer and File Item differ |
 | `test/listed.test.mjs` | The field `listed` of a finding, with stores that answer 403 for a missing object |
 | `test/places.test.mjs` | The member `places`, on a Thing that moves and comes back and on Items that name no usable cell |
 | `test/months.test.mjs`, `test/months.mjs` | The option `maxMonths` and the limit of the findings, on a Thing of many months in memory |

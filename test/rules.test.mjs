@@ -70,6 +70,7 @@ const cases = [
   ['the extent box is elsewhere', (s) => s.json(collection, (d) => { d.extent.spatial.bbox[0] = [10, 10, 11, 11]; }), { json: ['COL-005'] }],
   ['the glob names another Thing', (s) => s.json(collection, (d) => { d['partition:glob'] = d['partition:glob'].replace('thing=c8', 'thing=c7'); }), { json: ['COL-007', 'FIL-003'] }],
   ['the template link is old', (s) => s.json(collection, (d) => { d.links.find((l) => l.title === 'Board template')['file:checksum'] = `1220${'0'.repeat(64)}`; }), { header: ['COL-008', 'PQT-015'] }],
+  ['the Collection names another mobility than the newest file', (s) => s.json(collection, (d) => { d['opensensor:mobility'] = 'moving'; }), { json: ['COL-009'] }],
   ['the address of the store has a path', (s) => s.json(collection, (d) => { d['storage:schemes'].upload.platform += '/x'; }), { json: ['COL-001'] }],
   ['the address of the store has a query', (s) => s.json(collection, (d) => { d['storage:schemes'].upload.platform += '?x'; }), { json: ['COL-001'] }],
   ['the region of the store has capital letters', (s) => s.json(collection, (d) => { d['storage:schemes'].upload.region = 'US-West-2'; }), { json: ['COL-001'] }],
@@ -95,6 +96,7 @@ const cases = [
   ['the end is one microsecond late', (s) => s.json(item, (d) => { d.properties.end_datetime = nextMicrosecond(d.properties.end_datetime); }), { header: ['ITM-006'] }],
   ['the sequence range is wrong', (s) => s.json(item, (d) => { d.properties['opensensor:sequence_range'][0] -= 1; }), { header: ['ITM-007'] }],
   ['the file counter is wrong', (s) => s.json(item, (d) => { d.properties['opensensor:file_counter'] += 5; }), { header: ['ITM-008'] }],
+  ['an Item names another mobility than its footer', (s) => s.json(item, (d) => { d.properties['opensensor:mobility'] = 'moving'; }), { json: ['COL-009', 'ITM-001'], header: ['ITM-001', 'ITM-008'] }],
   ['the Item is of the next cell', (s) => s.json(item, (d) => {
     const other = JSON.parse(s.read(`${CORES3}/year=2026/month=12/day=23/data_1830.json`));
     Object.assign(d, { geometry: other.geometry, bbox: other.bbox });

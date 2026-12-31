@@ -428,13 +428,13 @@ const walkCatalogs = async (run, store, collection, listed, files, linkedBefore)
   return { linked, gone, opened };
 };
 
-const checkItem = ({ report, thing, collection }, store, stem, item) => {
+// The mobility of an Item is that of its own file, which compareItem looks at. The Collection has only the newest one.
+const checkItem = ({ report, thing }, store, stem, item) => {
   const label = store.label(`${stem}.json`);
   const [, year, month, day, name] = DAY.exec(stem);
   const wrong = [];
   if (item.id !== `${year}-${month}-${day}_${name}`) wrong.push(`id is ${show(item.id)}, its path gives ${year}-${month}-${day}_${name}`);
   if (item.collection !== thing) wrong.push(`collection is ${show(item.collection)}, the folder is ${thing}`);
-  if (collection && item.properties?.['opensensor:mobility'] !== collection['opensensor:mobility']) wrong.push('the mobility is not that of the Collection');
   if (wrong.length > 0) report.add('ITM-002', label, wrong.join(', '));
 };
 
@@ -609,12 +609,44 @@ const checkSeries = (run, store, pairs, again) => {
   else report.add('COL-008', store.label('collection.json'), `the newest file is ${newest.facts.path}`, { expected: want, actual: now });
 };
 
+// The mobility of the Collection against the newest file with a File Item, the latest file of PROFILE.md. A Thing can change
+// from fixed to moving and back, and its finished files stay as they are, so only that one counts. A file with no located row
+// has no Item and never counts, also when a Thing that moves and has no fix yet writes only such files. This is a warning,
+// since a board writes the file first and the Collection after it. So what cannot be judged here is left out and does not make
+// the run incomplete. again is as above.
+const mobilityOf = (value) => (['fixed', 'moving'].includes(value) ? value : undefined);
+const checkMobility = (run, store, pairs, again) => {
+  const { report, spec, collection, hasFuture } = run;
+  const { microsOf, latestFile } = spec.canonical;
+  const [before, now] = [collection, again].map((doc) => mobilityOf(doc?.['opensensor:mobility']));
+  // A file that was left out is newer, and the Collection can be right for that one.
+  if (before === undefined || now === undefined || hasFuture) return;
+  const updated = typeof again.updated === 'string' ? microsOf(again.updated) : NaN;
+  const files = pairs.filter(({ hasItem }) => hasItem).map(({ stem, item, facts }) => {
+    const props = item?.properties;
+    // The footer says it, and the File Item when there is no footer to use.
+    const mobility = mobilityOf(facts?.footer?.thing.mobility ?? props?.['opensensor:mobility']);
+    const end = facts?.end ?? (typeof props?.end_datetime === 'string' ? microsOf(props.end_datetime) : NaN);
+    return { name: stem.slice(stem.lastIndexOf('/') + 1), window: slotOf(stem), end, stem, mobility, isKnown: item !== undefined && mobility !== undefined && !Number.isNaN(end) };
+  });
+  // The board can still be about to write the Collection, or has written it with the word of a file that comes next.
+  if (files.some(({ end }) => isOnItsWay(run, updated, end))) return;
+  const known = files.filter((file) => file.isKnown);
+  if (known.length === 0) return;
+  const newest = latestFile(known);
+  if ([before, now].includes(newest.mobility)) return;
+  // Without a newer file nothing is known about the Collection.
+  if (files.some((file) => !file.isKnown && file.window >= newest.window)) return;
+  report.add('COL-009', store.label('collection.json'), `the newest file with a File Item is ${store.label(`${newest.stem}.parquet`)}`, { expected: newest.mobility, actual: now });
+};
+
 // The files that were read against the Collection and against each other.
 // latest is the Collection for the extent and the template, which can be a newer one than that of the run.
 const checkPairs = async (run, store, pairs, listed, latest = run.collection) => {
   pairs.sort((a, b) => (a.stem < b.stem ? -1 : 1));
   if (run.collection) await attempt(run, store.label('collection.json'), undefined, () => checkExtent({ ...run, collection: latest }, store, pairs, listed));
   await attempt(run, store.label(''), undefined, () => checkSeries(run, store, pairs, latest));
+  await attempt(run, store.label('collection.json'), undefined, () => checkMobility(run, store, pairs, latest));
 };
 
 // Checks the linked documents that the listing does not have. gone has each one as { path, kind, message, isNew, isLater,
@@ -699,7 +731,7 @@ const checkLateLinks = async (run, store, pairs, linked, opened, files) => {
 };
 
 // What the rules that a newer Collection can settle speak of.
-const OF_COLLECTION = { 'COL-003': 'extent', 'COL-004': 'extent', 'COL-005': 'extent', 'COL-008': 'template' };
+const OF_COLLECTION = { 'COL-003': 'extent', 'COL-004': 'extent', 'COL-005': 'extent', 'COL-008': 'template', 'COL-009': 'mobility' };
 
 // Compares the files as checkPairs does and keeps the findings until tell, since a late Item can change them. When the
 // last read of the Collection failed, a fault that it could explain is no fault. It is named and the run is not complete.
@@ -779,7 +811,7 @@ const newestMonths = (run, store) => {
   // Those of them that are leftovers, in the form of years. They take no place of a year or a month.
   const leftovers = [];
   let lists = 0;
-  // The newest Collection that was read. Only the extent, the template and the links to years are taken from it.
+  // The newest Collection that was read. Only the extent, the template, the mobility and the links to years are taken from it.
   let latest;
   let view;
   let top;

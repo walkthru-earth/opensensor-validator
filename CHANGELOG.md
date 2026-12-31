@@ -4,23 +4,42 @@ What a caller sees. The pinned commit of stac-opensensor is in `spec.json`.
 
 ## v0.5.0
 
-This version refuses some broken Parquet footers and one broken document that could pass before. It has no new rule and no new
-option. It checks stac-opensensor v0.2.0 at the same commit as v0.4.0. The rules with their ids and severities, the shape of the
-report, the exports, the options and the needed Node version are those of v0.4.0.
+A Thing can now change between fixed and moving without a fault. This version also refuses some broken Parquet footers and one
+broken document that could pass before. It has one new rule, `OST-COL-009`, which is a warning. It checks stac-opensensor v0.2.0
+at the same commit as v0.4.0. The other rules with their ids and severities, the shape of the report, the exports, the options
+and the needed Node version are those of v0.4.0.
 
 ### What a caller must change
 
 - **Only the pin of this tool.** A copy of `report.schema.json` or of the pins in `spec.json` stays as it is.
-- **A broken store can go from `pass` to `fail`**, in the cases below. No board writes such a file or document.
+- **A table of the rules needs a line for `OST-COL-009`** when it names each rule. A warning never fails a store.
+- **The same store can get another result.** A Thing that changed between fixed and moving can go from `fail` to `pass`. A broken
+  store can go from `pass` to `fail`, in the cases below.
 - **npm 12 needs one line more to install this tool**, `allow-git=root` in the `.npmrc` of your repo. This comes from npm and holds
   for the older versions of this tool too. See [Use from another repo](README.md#use-from-another-repo).
 
-### What is new
+### A Thing that changes between fixed and moving
+
+- **The mobility of a file is compared with that of the same file only.** Before, each older File Item gave `OST-ITM-002` and each
+  older data file `OST-PQT-008` after such a change, although nobody did anything wrong. Neither rule looks at the mobility now.
+- A File Item that names another mobility than the footer of its file is still the error `OST-ITM-008`, in `header` and `deep`
+  mode. The `json` mode reads no footer, so it cannot compare the two.
+- **The new rule `OST-COL-009` is a warning.** It says that the Collection does not name the mobility of the newest file that has a
+  File Item. A board writes the file first and the Collection after it, and firmware v0.1.0 writes the new setting before the
+  first file of it. A file with no position has no File Item and does not count.
+- **In this one point the tool is ahead of the commit of stac-opensensor that it pins.** The pinned text still says that a File
+  Item has the mobility of the Collection. The new text is at commit `09ce47f9a49774e864fa040602e413642d253dd7`, as
+  OD-2027-01-01-2.
+- See [A Thing that is fixed or moving](README.md#a-thing-that-is-fixed-or-moving).
+
+### What is new in the packages
 
 - hyparquet is 1.35.3 and was 1.32.0. ajv is 8.21.0 and was 8.20.0. No package was added.
 - The smallest and largest values of each column in a footer are checked before and after hyparquet decodes them.
 
-### Results that can differ for the same store
+### Broken files that give another result
+
+No board writes such a file or document.
 
 - A footer whose smallest or largest value of a number or a time has no bytes, or not as many as its type has, gives
   `OST-PQT-001`. Before, only a time with too few did, and the others could pass. A column of nulls that leaves the value out is
