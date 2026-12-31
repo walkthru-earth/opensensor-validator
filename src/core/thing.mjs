@@ -626,7 +626,9 @@ const checkMobility = (run, store, pairs, again) => {
     const mobility = mobilityOf(facts?.footer?.thing.mobility ?? props?.['opensensor:mobility']);
     const end = facts?.end ?? (typeof props?.end_datetime === 'string' ? microsOf(props.end_datetime) : NaN);
     return { name: stem.slice(stem.lastIndexOf('/') + 1), window: slotOf(stem), end, stem, mobility, item, isKnown: mobility !== undefined && !Number.isNaN(end) && !(hasItem && !item) };
-  }).filter(({ end }) => !isOnItsWay(run, updated, end));
+  });
+  // The board can still be about to write the Collection, or has written it with the word of a file that comes next.
+  if (files.some(({ end }) => isOnItsWay(run, updated, end))) return;
   const known = files.filter((file) => file.isKnown);
   const ready = known.filter((file) => file.item);
   if (ready.length === 0) return;

@@ -134,13 +134,15 @@ test('nothing is said about the mobility of the Collection when a newer file is 
   const broken = await thing(t, ['fixed', 'fixed', 'moving']);
   broken.write(`${FILE}.json`, '{');
   broken.write(`${FILE}.parquet`, 'x');
-  // The newest file is on its way, so the Collection has to fit the one before it.
+  // The newest file is on its way, and the Collection has the word of the one before it or already the new one.
   const { end_datetime: updated } = JSON.parse(broken.read(`${FILES[1]}.json`)).properties;
   const coming = await thing(t, ['fixed', 'fixed', 'moving'], 'fixed');
   coming.json(COLLECTION, (doc) => { doc.updated = updated; });
+  const early = await thing(t, ['fixed', 'fixed', 'moving'], 'moving');
+  early.json(COLLECTION, (doc) => { doc.updated = updated; });
   // The newest file starts long after the run and was left out.
   const ahead = await thing(t, ['fixed', 'fixed', 'moving']);
-  for (const [store, options, known] of [[broken, {}, 'PQT-001'], [coming, { now: '2026-12-23T03:30:32Z' }, 'CRL-008'], [ahead, { now: '2026-12-22T03:05:00Z', maxFiles: 5 }, 'NAM-004']]) {
+  for (const [store, options, known] of [[broken, {}, 'PQT-001'], [coming, { now: '2026-12-23T03:30:32Z' }, 'CRL-008'], [early, { now: '2026-12-23T03:30:32Z' }, 'CRL-008'], [ahead, { now: '2026-12-22T03:05:00Z', maxFiles: 5 }, 'NAM-004']]) {
     const rules = newRules(await check(store, options));
     assert.ok(rules.includes(known) && !rules.includes('COL-009'), `${known} ${rules}`);
   }
