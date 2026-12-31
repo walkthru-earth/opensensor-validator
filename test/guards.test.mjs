@@ -11,7 +11,7 @@ import { ByteWriter } from 'hyparquet-writer';
 import { writeMetadata } from 'hyparquet-writer/src/metadata.js';
 import { LIMITS, Stopped, TooLarge, isPublicHttps } from '../src/core/http.mjs';
 import { parsePage } from '../src/core/listing.mjs';
-import { checkPages, rangeOf, skimStruct, unpackLz4 } from '../src/core/pages.mjs';
+import { checkPages, checkShape, checkStatistics, rangeOf, skimStruct, unpackLz4 } from '../src/core/pages.mjs';
 import { readRows } from '../src/core/parquet.mjs';
 import { EntryError, exitCodeOf, textOf, validate } from '../src/index.mjs';
 import { loadSpec } from '../src/node/spec.mjs';
@@ -1108,6 +1108,159 @@ test('a long statistic is a limit and takes no time', async (t) => {
   }
   store.write(parquet, withStatistic(4, 1));
   assert.ok(!newRules(await validate(store.root)).includes('CRL-008'));
+});
+
+// The footer with the smallest or largest value of a column as another Thrift type. The writer has no way to make one.
+const withThrift = (file, column, end, type, content) => {
+  const from = file.length - 8 - file.readUInt32LE(file.length - 8);
+  const { columns } = parquetMetadata(new Uint8Array(file), { parsers: { timestampFromMicroseconds: (us) => us }, geoparquet: false }).row_groups[0];
+  const { statistics, type: physical } = columns.find((c) => c.meta_data.path_in_schema[0] === column).meta_data;
+  const find = (value, start) => {
+    const bytes = Buffer.alloc(physical === 'INT64' ? 8 : 4);
+    if (physical === 'INT64') bytes.writeBigInt64LE(value);
+    else if (physical === 'FLOAT') bytes.writeFloatLE(value);
+    else bytes.writeInt32LE(value);
+    const at = file.indexOf(Buffer.concat([Buffer.from([bytes.length]), bytes]), start);
+    assert.ok(at > start, `${column} ${end}`);
+    return [at, at + 1 + bytes.length];
+  };
+  // The path of the column comes before its statistics, and there the largest value before the smallest. It is a list of one
+  // text, which the name in the schema is not.
+  const path = file.indexOf(Buffer.from([0x19, 0x18, column.length, ...Buffer.from(column)]), from);
+  assert.ok(path > from, column);
+  let [at, after] = find(statistics.max_value, path);
+  if (end === 'min_value') [at, after] = find(statistics.min_value, after);
+  const footer = Buffer.concat([file.subarray(from, at - 1), Buffer.from([(file[at - 1] & 0xf0) | type, ...content]), file.subarray(after, -8)]);
+  const length = Buffer.alloc(4);
+  length.writeUInt32LE(footer.length);
+  return Buffer.concat([file.subarray(0, from), footer, length, Buffer.from('PAR1')]);
+};
+test('a statistic that is not bytes, or not as many as its type has, is a broken footer, also in a file that needs no Item', async (t) => {
+  const store = new Copy(t);
+  await store.rows(FILE, (rows) => {
+    for (const name of ['h3_cell_id', 'location_source', 'geometry']) rows[name].fill(null);
+  }, { item: false });
+  store.key(FILE, 'geo', (d) => { delete d.columns.geometry.bbox; });
+  store.remove(item);
+  store.json(`${MONTH}/catalog.json`, (d) => { d.links.pop(); });
+  assert.deepEqual(newRules(await validate(store.root)), ['PAR-003']);
+  const before = store.read(parquet);
+  const start = 1_797_995_700_000_000;
+  for (const column of ['event_time_utc_us', 'sequence', 'time_source', 'pm1_ug_m3']) {
+    for (const end of ['min_value', 'max_value']) {
+      for (const [type, content, says] of [
+        [1, [], /not bytes/], [6, number(start), /not bytes/], [7, Array(8).fill(1), /not bytes/], [9, [0x13, 1], /not bytes/], [12, [0], /not bytes/], [8, [0], /no bytes/],
+        [8, [3, 1, 1, 1], /has 3 bytes/], [8, [9, ...Array(9).fill(1)], /has 9 bytes/],
+      ]) {
+        store.write(parquet, withThrift(before, column, end, type, content));
+        for (const mode of ['header', 'deep']) {
+          const report = await validate(store.root, { mode });
+          assert.deepEqual([newRules(report), report.result], [['PQT-001'], 'fail'], `${column} ${end} type ${type} ${mode}`);
+          assert.match(report.findings.find((f) => f.rule === 'OST-PQT-001').message, says);
+        }
+      }
+    }
+  }
+});
+
+test('only text and bytes can have a statistic of any length', () => {
+  const raw = (type) => ({ field_4: [{ field_1: [{ field_3: { field_1: type, field_12: { field_6: new Uint8Array(0) } } }] }] });
+  for (const type of [0, 1, 2, 3, 4, 5, 7, undefined]) assert.throws(() => checkStatistics(raw(type)), /no bytes/);
+  checkStatistics(raw(6));
+  const long = (type, size) => ({ field_4: [{ field_1: [{ field_3: { field_1: type, field_12: { field_5: new Uint8Array(size) } } }] }] });
+  for (const [type, size] of [1, 4, 8, 12, 4, 8].entries()) {
+    checkStatistics(long(type, size));
+    for (const other of [size - 1, size + 1]) assert.throws(() => checkStatistics(long(type, other)), /has (no|\d+) bytes/);
+  }
+  for (const size of [1, 21]) for (const type of [6, 7]) checkStatistics(long(type, size));
+  const decoded = (statistics) => ({ schema: [{}, {}], num_rows: 0n, row_groups: [{ num_rows: 0n, columns: [{ meta_data: { statistics } }] }] });
+  for (const end of ['min', 'max', 'min_value', 'max_value']) assert.throws(() => checkShape(decoded({ [end]: new Uint8Array(0) })), /no bytes/);
+  checkShape(decoded({ min_value: '', max_value: new Uint8Array(4) }));
+});
+
+// geometry, which is bytes, right after the time. That order alone is a warning.
+const geometrySecond = (store, edit = () => {}) => store.footer(FILE, ({ schema, row_groups: [{ columns }] }) => {
+  schema.splice(2, 0, ...schema.splice(schema.findIndex((e) => e.name === 'geometry'), 1));
+  columns.splice(1, 0, ...columns.splice(columns.findIndex((c) => c.meta_data.path_in_schema[0] === 'geometry'), 1));
+  edit(columns[1].meta_data);
+});
+test('a time with children does not hide its empty statistic', async (t) => {
+  const store = new Copy(t);
+  // A list that leaves out an element with children takes the time for geometry.
+  geometrySecond(store);
+  const swapped = store.read(parquet);
+  // num_children is field 5 and comes after the name. It takes one from the step to the next field.
+  const withChildren = (file) => {
+    const from = file.length - 8 - file.readUInt32LE(file.length - 8);
+    const name = Buffer.from('event_time_utc_us');
+    const at = file.indexOf(Buffer.concat([Buffer.from([name.length]), name]), from) + 1 + name.length;
+    const footer = Buffer.concat([file.subarray(from, at), Buffer.from([...i32(1), file[at] - 0x10]), file.subarray(at + 1, -8)]);
+    const length = Buffer.alloc(4);
+    length.writeUInt32LE(footer.length);
+    return Buffer.concat([file.subarray(0, from), footer, length, Buffer.from('PAR1')]);
+  };
+  store.write(parquet, withChildren(swapped));
+  store.seal(FILE);
+  const whole = await validate(store.root);
+  assert.deepEqual([newRules(whole), whole.result], [['PQT-007'], 'pass']);
+  for (const end of ['min_value', 'max_value']) {
+    store.write(parquet, withChildren(withThrift(swapped, 'event_time_utc_us', end, 8, [0])));
+    store.seal(FILE);
+    for (const mode of ['header', 'deep']) {
+      const report = await validate(store.root, { mode });
+      assert.deepEqual([newRules(report), report.result], [['PQT-001'], 'fail'], `${end} ${mode}`);
+    }
+  }
+});
+
+// The footer with a type on the root of the schema. The name is field 4 and the first field of the root, the type is field 1.
+const withRootType = (file, type) => {
+  const from = file.length - 8 - file.readUInt32LE(file.length - 8);
+  const [{ name }] = parquetMetadata(new Uint8Array(file), { geoparquet: false }).schema;
+  const root = file.indexOf(Buffer.from([0x48, name.length, ...Buffer.from(name)]), from);
+  assert.ok(root > from && root < from + 10);
+  const footer = Buffer.concat([file.subarray(from, root), Buffer.from([...i32(type), 0x38]), file.subarray(root + 1, -8)]);
+  const length = Buffer.alloc(4);
+  length.writeUInt32LE(footer.length);
+  return Buffer.concat([file.subarray(0, from), footer, length, Buffer.from('PAR1')]);
+};
+test('a type on the root of the schema does not hide an empty statistic', async (t) => {
+  const store = new Copy(t);
+  // sensor_status comes after geometry, which is bytes, so a list that is one off takes it for bytes.
+  const { schema } = parquetMetadata(new Uint8Array(store.read(parquet)), { geoparquet: false });
+  assert.deepEqual([schema[7].name, schema[8].name], ['geometry', 'sensor_status']);
+  const before = withThrift(store.read(parquet), 'sensor_status', 'max_value', 8, [0]);
+  for (const type of [2, 6, 20, 99]) {
+    store.write(parquet, withRootType(before, type));
+    store.seal(FILE);
+    const report = await validate(store.root);
+    assert.deepEqual([newRules(report), report.result], [['PQT-001'], 'fail'], `root type ${type}`);
+    assert.match(report.findings.find((f) => f.rule === 'OST-PQT-001').message, /no bytes/);
+  }
+});
+
+test('an empty text that the root makes a time is a broken footer, and an empty text alone is not', async (t) => {
+  const store = new Copy(t);
+  geometrySecond(store, (geometry) => { geometry.statistics = { ...geometry.statistics, min_value: '', max_value: '' }; });
+  const plain = await validate(store.root);
+  assert.deepEqual([newRules(plain), plain.result], [['PQT-007'], 'pass']);
+  store.write(parquet, withRootType(store.read(parquet), 2));
+  store.seal(FILE);
+  const report = await validate(store.root);
+  assert.deepEqual([newRules(report), report.result], [['PQT-001'], 'fail']);
+});
+
+test('a byte order mark in front of a footer key or a column name is seen', async (t) => {
+  const store = new Copy(t);
+  store.footer(FILE, (m) => { const key = m.key_value_metadata.find((k) => k.key === 'opensensor'); key.value = `\ufeff${key.value}`; });
+  assert.ok(newRules(await validate(store.root)).includes('PQT-008'));
+  const other = new Copy(t);
+  other.footer(FILE, (m) => {
+    const name = `\ufeff${m.schema[1].name}`;
+    m.schema[1].name = name;
+    m.row_groups[0].columns[0].meta_data.path_in_schema = [name];
+  });
+  assert.ok(newRules(await validate(other.root)).includes('PQT-002'));
 });
 
 test('a footer with a number of a million bytes or a million levels takes no time', () => {

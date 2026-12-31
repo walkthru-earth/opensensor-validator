@@ -2,6 +2,21 @@
 
 What a caller sees. The pinned commit of stac-opensensor is in `spec.json`.
 
+## Unreleased
+
+hyparquet is 1.35.3 and ajv is 8.21.0. The rules, the shape of the report, the exports, the options and the needed Node version
+are as before. For the same store a result can differ in these cases. No board writes such a file or document.
+
+- A footer whose smallest or largest value of a number or a time has no bytes, or not as many as its type has, gives
+  `OST-PQT-001`. Before, only a time with too few did, and the others could pass. A column of nulls that leaves the value out is
+  fine, as the boards write it.
+- A byte order mark in front of a footer key, its value or a column name is seen now. Such a key gives `OST-PQT-008` or
+  `OST-PQT-009`, and such a column gives `OST-PQT-002`. Before, the mark was dropped without a word.
+- The footer statistics of a DECIMAL or DATE column that has only a logical type are read as such. The wrong type was an
+  error before too, and more findings can stand beside it now.
+- A document that names `__proto__` twice in `stac_extensions` gives `OST-DOC-002`, like any other extension that is there
+  twice. Before, it passed that check.
+
 ## v0.4.0
 
 This version checks stac-opensensor v0.2.0 and no longer v0.1.0, and its report says where each fixed Thing was. The rules with
