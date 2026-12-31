@@ -19,7 +19,7 @@ extensions and Portolan use the same file, byte for byte. None of these reposito
 
 | Package | Version | Licence |
 | --- | --- | --- |
-| ajv | 8.20.0 | MIT |
+| ajv | 8.21.0 | MIT |
 | ajv-formats | 3.0.1 | MIT |
 | h3-js | 4.5.0 | Apache-2.0 |
 | hyparquet | 1.32.0 | MIT |
