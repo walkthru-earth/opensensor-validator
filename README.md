@@ -216,6 +216,22 @@ File Items say when it was in which cell. `places` in the report puts them toget
   Things, and `places_left_out` counts the others.
 - It is no check and changes neither the findings nor the result. The text output does not show it.
 
+## A Thing that is fixed or moving
+
+A Thing can change from fixed to moving and back. The board starts a new file then, and a finished file never changes. So each
+file has the mobility of its own time.
+
+- The mobility of a File Item has to be the one in the footer of its own file. If not, `OST-ITM-008` is an error. The `json`
+  mode reads no footer, so it cannot see this.
+- An older file that differs from the Collection is no fault.
+- The Collection names the mobility of the newest file. If not, `OST-COL-009` is a warning, since a board writes the file first
+  and the Collection after it. It alone never fails a store.
+- Nothing is said about the Collection when a newer file is on its way, could not be read or was left out as one of the future.
+- A file with no position has no File Item. When the newest files are such, the Collection can name their mobility or that of the
+  newest file with an Item.
+
+To find only the data of a time when the Thing was fixed, look at each File Item and not at the Collection.
+
 ## A store of another version
 
 A board never changes a file that is finished, so a store can hold files of an older version of stac-opensensor. This tool
@@ -291,8 +307,8 @@ With `--max-months` the tool goes from the newest month back.
 - A folder that is not a year or a month can hold a data file too. After the data files it looks into 10 of these, at one
   page of the listing each. What is beyond that gives `OST-CRL-008`.
 - With a listing it reads the Collection again when a second month was listed before the files are compared with it, since
-  a board can upload in between. That costs one request. Only the extent and the template are compared with that newer Collection.
-  `OST-COL-008` comes only when neither of the two names the template of the newest file.
+  a board can upload in between. That costs one request. Only the extent, the template and the mobility are compared with that
+  newer Collection. `OST-COL-008` and `OST-COL-009` come only when neither of the two fits the newest file.
 - In a local folder it still looks at every name, but reads and reports only what belongs to these months.
 
 ## Safety

@@ -41,6 +41,7 @@ const table = [
   ['COL-006', 'warning', 'json', 'The Collection extent is wider than the File Items in the store', `${P}, Writers`, true],
   ['COL-007', 'error', 'json', 'The partition glob of the Collection names another Thing', `${P}, Partitions`],
   ['COL-008', 'error', 'header', 'The template link of the Collection is not the template of the newest file', `${P}, Writers`],
+  ['COL-009', 'warning', 'json', 'The mobility of the Collection is not that of the newest file. A board writes the file first and the Collection after it', `${P}, Writers`],
 
   ['LNK-001', 'error', 'json', 'A link names a document that is not in the store', `${P}, Portolan`],
   ['LNK-002', 'error', 'json', 'A File Item is not linked by its month Catalog', `${P}, Portolan`, true],
@@ -62,7 +63,7 @@ const table = [
   ['PAR-003', 'info', 'json', 'A data file has no File Item. The profile allows it for a file with no located row, or the mode cannot tell', `${P}, File Item`, true],
 
   ['ITM-001', 'error', 'json', 'A File Item breaks the rules of the profile', `${P}, File Item`],
-  ['ITM-002', 'error', 'json', 'The id, collection or mobility of a File Item does not fit its folder and Collection', `${P}, File Item`],
+  ['ITM-002', 'error', 'json', 'The id or collection of a File Item does not fit its folder', `${P}, File Item`],
   ['ITM-003', 'error', 'header', 'file:size is not the size of the data file', `${P}, File Item`],
   ['ITM-004', 'error', 'deep', 'file:checksum is not the SHA-256 of the data file', `${P}, File Item`],
   ['ITM-005', 'error', 'header', 'table:row_count is not the row count of the data file', `${P}, File Item`],

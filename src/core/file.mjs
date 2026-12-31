@@ -80,7 +80,7 @@ const parse = (text) => {
   }
 };
 
-const checkKeys = (add, summary, spec, thing, collection) => {
+const checkKeys = (add, summary, spec, thing) => {
   const { keys } = summary;
   const footer = keys.has('opensensor') ? parse(keys.get('opensensor')) : undefined;
   let valid = false;
@@ -89,7 +89,6 @@ const checkKeys = (add, summary, spec, thing, collection) => {
     const errors = spec.footer(footer, keys.get('opensensor').length);
     valid = errors.length === 0;
     if (footer.thing?.id !== thing) errors.push(`thing.id is ${show(footer.thing?.id)}, the folder is ${thing}`);
-    if (collection && footer.thing?.mobility !== collection['opensensor:mobility']) errors.push('thing.mobility is not that of the Collection');
     if (errors.length > 0) add('PQT-008', errors.join(', '));
   }
   const geo = keys.has('geo') ? parse(keys.get('geo')) : undefined;
@@ -118,7 +117,7 @@ const checkKeys = (add, summary, spec, thing, collection) => {
 // Checks the footer of one file. Returns the facts that the Item and the other files are compared with.
 export const checkFooter = ({ report, spec, thing, collection }, { path, slot }, { metadata, size }, summary) => {
   const add = (name, message, values) => report.add(name, path, message, values);
-  const { footer, geo } = checkKeys(add, summary, spec, thing, collection);
+  const { footer, geo } = checkKeys(add, summary, spec, thing);
   const sameTemplate = footer !== undefined && footer.template.sha256 === templateDigestOf(collection);
   checkSchema(add, summary, spec, collection, sameTemplate);
   if (footer && collection && !sameTemplate) {

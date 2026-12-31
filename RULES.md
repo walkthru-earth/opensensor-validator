@@ -60,6 +60,7 @@ say that the tool could not see everything. On their own they give the result `i
 | OST-COL-006 | warning | json \* | The Collection extent is wider than the File Items in the store | PROFILE.md, Writers |
 | OST-COL-007 | error | json | The partition glob of the Collection names another Thing | PROFILE.md, Partitions |
 | OST-COL-008 | error | header | The template link of the Collection is not the template of the newest file | PROFILE.md, Writers |
+| OST-COL-009 | warning | json | The mobility of the Collection is not that of the newest file. A board writes the file first and the Collection after it | PROFILE.md, Writers |
 
 ## Links
 
@@ -101,7 +102,7 @@ say that the tool could not see everything. On their own they give the result `i
 | Rule | Severity | Mode | What it says | Source |
 | --- | --- | --- | --- | --- |
 | OST-ITM-001 | error | json | A File Item breaks the rules of the profile | PROFILE.md, File Item |
-| OST-ITM-002 | error | json | The id, collection or mobility of a File Item does not fit its folder and Collection | PROFILE.md, File Item |
+| OST-ITM-002 | error | json | The id or collection of a File Item does not fit its folder | PROFILE.md, File Item |
 | OST-ITM-003 | error | header | file:size is not the size of the data file | PROFILE.md, File Item |
 | OST-ITM-004 | error | deep | file:checksum is not the SHA-256 of the data file | PROFILE.md, File Item |
 | OST-ITM-005 | error | header | table:row_count is not the row count of the data file | PROFILE.md, File Item |
