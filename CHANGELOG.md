@@ -2,10 +2,23 @@
 
 What a caller sees. The pinned commit of stac-opensensor is in `spec.json`.
 
-## Unreleased
+## v0.5.0
 
-hyparquet is 1.35.3 and ajv is 8.21.0. The rules, the shape of the report, the exports, the options and the needed Node version
-are as before. For the same store a result can differ in these cases. No board writes such a file or document.
+This version refuses some broken Parquet footers and one broken document that could pass before. It has no new rule and no new
+option. It checks stac-opensensor v0.2.0 at the same commit as v0.4.0. The rules with their ids and severities, the shape of the
+report, the exports, the options and the needed Node version are those of v0.4.0.
+
+### What a caller must change
+
+- **Only the pin of this tool.** A copy of `report.schema.json` or of the pins in `spec.json` stays as it is.
+- **A broken store can go from `pass` to `fail`**, in the cases below. No board writes such a file or document.
+
+### What is new
+
+- hyparquet is 1.35.3 and was 1.32.0. ajv is 8.21.0 and was 8.20.0. No package was added.
+- The smallest and largest values of each column in a footer are checked before and after hyparquet decodes them.
+
+### Results that can differ for the same store
 
 - A footer whose smallest or largest value of a number or a time has no bytes, or not as many as its type has, gives
   `OST-PQT-001`. Before, only a time with too few did, and the others could pass. A column of nulls that leaves the value out is
