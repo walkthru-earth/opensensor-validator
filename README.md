@@ -357,7 +357,7 @@ There is no npm release. Install it from GitHub by the full commit. [CHANGELOG.m
 caller. This prints the commit of a release, and nothing when there is no such tag.
 
 ```bash
-git ls-remote https://github.com/walkthru-earth/opensensor-validator refs/tags/v0.4.0 'refs/tags/v0.4.0^{}'
+git ls-remote https://github.com/walkthru-earth/opensensor-validator refs/tags/v0.5.0 'refs/tags/v0.5.0^{}'
 ```
 
 With two lines the commit is the one that ends in `^{}`. Put it in the place of `<40 hex>`. A tag can move and a commit cannot, so do not install by the tag.
@@ -367,6 +367,11 @@ With two lines the commit is the one that ends in `^{}`. Put it in the place of 
   "opensensor-validator": "github:walkthru-earth/opensensor-validator#<40 hex>"
 }
 ```
+
+npm 12 refuses packages from git by default and stops with `EALLOWGIT`. So put a file `.npmrc` with the line `allow-git=root`
+in the root of your project, next to the lock file. With npm workspaces a `.npmrc` in the folder of one workspace does nothing. The
+line allows the git packages that your project names itself, and none that another package asks for. npm 10 and 11 install with
+and without it.
 
 Commit the lock file and install with `npm ci --ignore-scripts`. In a real install from GitHub, npm 11 wrote `resolved`
 with the full commit and an `integrity` value for this package. With a local git address it wrote no `integrity`, and then
