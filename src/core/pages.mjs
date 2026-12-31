@@ -138,22 +138,23 @@ const presentOf = (view, start, count) => {
 };
 
 // The values at the start and the end of a column, in a footer before hyparquet decodes it. A DECIMAL takes it a time
-// that grows with the square of its length. A value of another Thrift type, and one with no bytes, comes back from it as
-// it is and gives no error. Only text and bytes can be empty, and a column of nulls leaves the value out. raw is the Thrift
-// struct of the footer, with its fields by number.
+// that grows with the square of its length. A value of another Thrift type comes back from it as it is and gives no error.
+// The same holds for most numbers with too few or too many bytes. Only text and bytes can be empty, and a column of nulls
+// leaves the value out. raw is the Thrift struct of the footer, with its fields by number. The type is the one that the column
+// chunk names, so that nothing here depends on the schema.
 const MAX_STATISTIC = 1024;
 const BYTE_ARRAY = 6;
+// The bytes of a value of the types 0 to 5, from BOOLEAN to DOUBLE.
+const VALUE_BYTES = [1, 4, 8, 12, 4, 8];
 export const checkStatistics = (raw) => {
   const list = (value) => (Array.isArray(value) ? value : []);
-  // The columns are the elements after the root that have no children. A root can have a type in a broken file.
-  const leaves = list(raw.field_2).slice(1).filter((element) => !(element?.field_5 > 0));
-  for (const [i, column] of list(raw.field_4).flatMap((group) => [...list(group?.field_1).entries()])) {
-    const stats = column?.field_3?.field_12;
+  for (const column of list(raw.field_4).flatMap((group) => list(group?.field_1))) {
+    const { field_1: type, field_12: stats } = column?.field_3 ?? {};
     for (const value of [stats?.field_1, stats?.field_2, stats?.field_5, stats?.field_6]) {
       if (value === undefined) continue;
       if (!(value instanceof Uint8Array)) broken('a statistic of a column is not bytes');
       if (value.length > MAX_STATISTIC) throw new TooLarge(`it has a statistic of ${value.length} bytes, the limit is ${MAX_STATISTIC}`);
-      if (value.length === 0 && leaves[i]?.field_1 !== BYTE_ARRAY) broken('a statistic of a number has no bytes');
+      if (type !== BYTE_ARRAY && (value.length === 0 || value.length !== (VALUE_BYTES[type] ?? value.length))) broken(`a statistic of a number has ${value.length || 'no'} bytes`);
     }
   }
 };
@@ -166,6 +167,12 @@ export const checkShape = (metadata) => {
   const count = (v) => (typeof v === 'bigint' && v >= 0n && v <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(v) : broken('a row count is not valid'));
   const rows = metadata.row_groups.reduce((sum, group) => sum + count(group.num_rows), 0);
   if (rows !== count(metadata.num_rows)) broken(`the row groups hold ${rows} rows, the footer says ${metadata.num_rows}`);
+  // hyparquet matches the columns to the schema in its own way, and a strange schema can give a column the type of another
+  // one. It gives text back as text, so an empty list of bytes is a number or a time that has none.
+  for (const { meta_data: chunk } of metadata.row_groups.flatMap((group) => group.columns)) {
+    const { min, max, min_value: low, max_value: high } = chunk?.statistics ?? {};
+    if ([min, max, low, high].some((value) => value instanceof Uint8Array && value.length === 0)) broken('a statistic of a number has no bytes');
+  }
 };
 
 // The header that hyparquet reads for each type of page.
