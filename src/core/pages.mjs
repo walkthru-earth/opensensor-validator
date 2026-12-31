@@ -138,14 +138,21 @@ const presentOf = (view, start, count) => {
 };
 
 // The values at the start and the end of a column, in a footer before hyparquet decodes it. A DECIMAL takes it a time
-// that grows with the square of its length. raw is the Thrift struct of the footer, with its fields by number.
+// that grows with the square of its length. A value of another Thrift type, and one with no bytes, comes back from it as
+// it is and gives no error. Only text and bytes can be empty, and a column of nulls leaves the value out. raw is the Thrift
+// struct of the footer, with its fields by number.
 const MAX_STATISTIC = 1024;
+const BYTE_ARRAY = 6;
 export const checkStatistics = (raw) => {
   const list = (value) => (Array.isArray(value) ? value : []);
-  for (const column of list(raw.field_4).flatMap((group) => list(group?.field_1))) {
+  const types = list(raw.field_2).map((element) => element?.field_1).filter((type) => type !== undefined);
+  for (const [i, column] of list(raw.field_4).flatMap((group) => [...list(group?.field_1).entries()])) {
     const stats = column?.field_3?.field_12;
     for (const value of [stats?.field_1, stats?.field_2, stats?.field_5, stats?.field_6]) {
-      if (value?.length > MAX_STATISTIC) throw new TooLarge(`it has a statistic of ${value.length} bytes, the limit is ${MAX_STATISTIC}`);
+      if (value === undefined) continue;
+      if (!(value instanceof Uint8Array)) broken('a statistic of a column is not bytes');
+      if (value.length > MAX_STATISTIC) throw new TooLarge(`it has a statistic of ${value.length} bytes, the limit is ${MAX_STATISTIC}`);
+      if (value.length === 0 && types[i] !== BYTE_ARRAY) broken('a statistic of a number has no bytes');
     }
   }
 };
@@ -158,21 +165,6 @@ export const checkShape = (metadata) => {
   const count = (v) => (typeof v === 'bigint' && v >= 0n && v <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(v) : broken('a row count is not valid'));
   const rows = metadata.row_groups.reduce((sum, group) => sum + count(group.num_rows), 0);
   if (rows !== count(metadata.num_rows)) broken(`the row groups hold ${rows} rows, the footer says ${metadata.num_rows}`);
-};
-
-// A time at the start or the end of a column that has no bytes. hyparquet gives it back as an empty list, which counts as the
-// number 0. In header mode nothing else sees that in a file without a File Item.
-const TIME = /^(DATE|TIMESTAMP_MILLIS|TIMESTAMP_MICROS)$/;
-export const checkTimes = (metadata) => {
-  const leaves = metadata.schema.slice(1);
-  for (const { columns } of metadata.row_groups) {
-    for (const [i, column] of columns.entries()) {
-      const leaf = leaves[i];
-      if (!TIME.test(leaf?.converted_type ?? '') && leaf?.logical_type?.type !== 'TIMESTAMP') continue;
-      const stats = column.meta_data?.statistics;
-      if ([stats?.min, stats?.max, stats?.min_value, stats?.max_value].some((v) => v?.length === 0)) broken(`the statistics of column ${leaf.name} have a time with no bytes`);
-    }
-  }
 };
 
 // The header that hyparquet reads for each type of page.

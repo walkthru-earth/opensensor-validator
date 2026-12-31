@@ -11,7 +11,7 @@ import { ByteWriter } from 'hyparquet-writer';
 import { writeMetadata } from 'hyparquet-writer/src/metadata.js';
 import { LIMITS, Stopped, TooLarge, isPublicHttps } from '../src/core/http.mjs';
 import { parsePage } from '../src/core/listing.mjs';
-import { checkPages, rangeOf, skimStruct, unpackLz4 } from '../src/core/pages.mjs';
+import { checkPages, checkStatistics, rangeOf, skimStruct, unpackLz4 } from '../src/core/pages.mjs';
 import { readRows } from '../src/core/parquet.mjs';
 import { EntryError, exitCodeOf, textOf, validate } from '../src/index.mjs';
 import { loadSpec } from '../src/node/spec.mjs';
@@ -1110,7 +1110,29 @@ test('a long statistic is a limit and takes no time', async (t) => {
   assert.ok(!newRules(await validate(store.root)).includes('CRL-008'));
 });
 
-test('a time statistic with no bytes is a broken footer, also in a file that needs no Item', async (t) => {
+// The footer with the smallest or largest value of a column as another Thrift type. The writer has no way to make one.
+const withThrift = (file, column, end, type, content) => {
+  const from = file.length - 8 - file.readUInt32LE(file.length - 8);
+  const { columns } = parquetMetadata(new Uint8Array(file), { parsers: { timestampFromMicroseconds: (us) => us }, geoparquet: false }).row_groups[0];
+  const { statistics, type: physical } = columns.find((c) => c.meta_data.path_in_schema[0] === column).meta_data;
+  const find = (value, start) => {
+    const bytes = Buffer.alloc(physical === 'INT64' ? 8 : 4);
+    if (physical === 'INT64') bytes.writeBigInt64LE(value);
+    else if (physical === 'FLOAT') bytes.writeFloatLE(value);
+    else bytes.writeInt32LE(value);
+    const at = file.indexOf(Buffer.concat([Buffer.from([bytes.length]), bytes]), start);
+    assert.ok(at > start, `${column} ${end}`);
+    return [at, at + 1 + bytes.length];
+  };
+  // The path of the column comes before its statistics, and there the largest value before the smallest.
+  let [at, after] = find(statistics.max_value, file.indexOf(Buffer.from([0x18, column.length, ...Buffer.from(column)]), from));
+  if (end === 'min_value') [at, after] = find(statistics.min_value, after);
+  const footer = Buffer.concat([file.subarray(from, at - 1), Buffer.from([(file[at - 1] & 0xf0) | type, ...content]), file.subarray(after, -8)]);
+  const length = Buffer.alloc(4);
+  length.writeUInt32LE(footer.length);
+  return Buffer.concat([file.subarray(0, from), footer, length, Buffer.from('PAR1')]);
+};
+test('a statistic that is not bytes, or that has none, is a broken footer, also in a file that needs no Item', async (t) => {
   const store = new Copy(t);
   await store.rows(FILE, (rows) => {
     for (const name of ['h3_cell_id', 'location_source', 'geometry']) rows[name].fill(null);
@@ -1120,23 +1142,27 @@ test('a time statistic with no bytes is a broken footer, also in a file that nee
   store.json(`${MONTH}/catalog.json`, (d) => { d.links.pop(); });
   assert.deepEqual(newRules(await validate(store.root)), ['PAR-003']);
   const before = store.read(parquet);
-  // The end of the time column, as field 5 of its statistics. The writer has no way to leave out its bytes.
-  const from = before.length - 8 - before.readUInt32LE(before.length - 8);
-  const { max_value: last } = parquetMetadata(new Uint8Array(before), { parsers: { timestampFromMicroseconds: (us) => us }, geoparquet: false }).row_groups[0].columns[0].meta_data.statistics;
-  const bytes = Buffer.alloc(8);
-  bytes.writeBigInt64LE(last);
-  // The length of 8 and then the bytes. An older field can hold the same time before it.
-  const at = before.lastIndexOf(Buffer.concat([Buffer.from([8]), bytes]));
-  assert.ok(at > from);
-  const footer = Buffer.concat([before.subarray(from, at), Buffer.from([0]), before.subarray(at + 9, -8)]);
-  const length = Buffer.alloc(4);
-  length.writeUInt32LE(footer.length);
-  store.write(parquet, Buffer.concat([before.subarray(0, from), footer, length, Buffer.from('PAR1')]));
-  for (const mode of ['header', 'deep']) {
-    const report = await validate(store.root, { mode });
-    assert.deepEqual([newRules(report), report.result], [['PQT-001'], 'fail']);
-    assert.match(report.findings.find((f) => f.rule === 'OST-PQT-001').message, /event_time_utc_us have a time with no bytes/);
+  const start = 1_797_995_700_000_000;
+  for (const column of ['event_time_utc_us', 'sequence', 'time_source', 'pm1_ug_m3']) {
+    for (const end of ['min_value', 'max_value']) {
+      for (const [type, content, says] of [
+        [1, [], /not bytes/], [6, number(start), /not bytes/], [7, Array(8).fill(1), /not bytes/], [9, [0x13, 1], /not bytes/], [12, [0], /not bytes/], [8, [0], /no bytes/],
+      ]) {
+        store.write(parquet, withThrift(before, column, end, type, content));
+        for (const mode of ['header', 'deep']) {
+          const report = await validate(store.root, { mode });
+          assert.deepEqual([newRules(report), report.result], [['PQT-001'], 'fail'], `${column} ${end} type ${type} ${mode}`);
+          assert.match(report.findings.find((f) => f.rule === 'OST-PQT-001').message, says);
+        }
+      }
+    }
   }
+});
+
+test('only text and bytes can have an empty statistic', () => {
+  const raw = (type) => ({ field_2: [{ field_4: 'root' }, { field_1: type }], field_4: [{ field_1: [{ field_3: { field_12: { field_6: new Uint8Array(0) } } }] }] });
+  for (const type of [0, 1, 2, 3, 4, 5, 7]) assert.throws(() => checkStatistics(raw(type)), /no bytes/);
+  checkStatistics(raw(6));
 });
 
 test('a byte order mark in front of a footer key or a column name is seen', async (t) => {

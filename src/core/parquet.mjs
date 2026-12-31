@@ -3,7 +3,7 @@ import { parquetMetadata } from 'hyparquet';
 import { readColumn } from 'hyparquet/src/column.js';
 import { deserializeTCompactProtocol } from 'hyparquet/src/thrift.js';
 import { LIMITS, TooLarge, Unread } from './http.mjs';
-import { MAGIC, checkPages, checkShape, checkStatistics, checkTimes, compressors, rangeOf, skimStruct } from './pages.mjs';
+import { MAGIC, checkPages, checkShape, checkStatistics, compressors, rangeOf, skimStruct } from './pages.mjs';
 
 // Times stay int64 microseconds, since a Date keeps only milliseconds.
 const parsers = { timestampFromMicroseconds: (us) => us };
@@ -47,7 +47,6 @@ export const readFooter = async (store, path, hint, whole = false) => {
   // geoparquet false keeps the type the schema has. Otherwise a geo key alone would make a column a GEOMETRY.
   const metadata = parquetMetadata(part.bytes, { parsers, geoparquet: false });
   checkShape(metadata);
-  checkTimes(metadata);
   return { ...part, metadata };
 };
 
