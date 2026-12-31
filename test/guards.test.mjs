@@ -1160,9 +1160,34 @@ test('a statistic that is not bytes, or that has none, is a broken footer, also 
 });
 
 test('only text and bytes can have an empty statistic', () => {
-  const raw = (type) => ({ field_2: [{ field_4: 'root' }, { field_1: type }], field_4: [{ field_1: [{ field_3: { field_12: { field_6: new Uint8Array(0) } } }] }] });
-  for (const type of [0, 1, 2, 3, 4, 5, 7]) assert.throws(() => checkStatistics(raw(type)), /no bytes/);
-  checkStatistics(raw(6));
+  const empty = { field_3: { field_12: { field_6: new Uint8Array(0) } } };
+  const raw = (schema) => ({ field_2: schema, field_4: [{ field_1: [empty] }] });
+  for (const type of [0, 1, 2, 3, 4, 5, 7]) assert.throws(() => checkStatistics(raw([{ field_5: 1 }, { field_1: type }])), /no bytes/);
+  checkStatistics(raw([{ field_5: 1 }, { field_1: 6 }]));
+  // Text inside a group, so the group is no column.
+  checkStatistics(raw([{ field_5: 1 }, { field_5: 1 }, { field_1: 6 }]));
+});
+
+test('a type on the root of the schema does not hide an empty statistic', async (t) => {
+  const store = new Copy(t);
+  // sensor_status comes after geometry, which is bytes, so a list that is one off takes it for bytes.
+  const before = withThrift(store.read(parquet), 'sensor_status', 'max_value', 8, [0]);
+  const from = before.length - 8 - before.readUInt32LE(before.length - 8);
+  const { schema } = parquetMetadata(new Uint8Array(store.read(parquet)), { geoparquet: false });
+  assert.deepEqual([schema[7].name, schema[8].name], ['geometry', 'sensor_status']);
+  // The name is field 4 and the first field of the root. The type is field 1.
+  const root = before.indexOf(Buffer.from([0x48, schema[0].name.length, ...Buffer.from(schema[0].name)]), from);
+  assert.ok(root > from && root < from + 10);
+  for (const type of [2, 6, 20, 99]) {
+    const footer = Buffer.concat([before.subarray(from, root), Buffer.from([...i32(type), 0x38]), before.subarray(root + 1, -8)]);
+    const length = Buffer.alloc(4);
+    length.writeUInt32LE(footer.length);
+    store.write(parquet, Buffer.concat([before.subarray(0, from), footer, length, Buffer.from('PAR1')]));
+    store.seal(FILE);
+    const report = await validate(store.root);
+    assert.deepEqual([newRules(report), report.result], [['PQT-001'], 'fail'], `root type ${type}`);
+    assert.match(report.findings.find((f) => f.rule === 'OST-PQT-001').message, /no bytes/);
+  }
 });
 
 test('a byte order mark in front of a footer key or a column name is seen', async (t) => {

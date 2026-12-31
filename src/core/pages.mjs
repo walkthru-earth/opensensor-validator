@@ -145,14 +145,15 @@ const MAX_STATISTIC = 1024;
 const BYTE_ARRAY = 6;
 export const checkStatistics = (raw) => {
   const list = (value) => (Array.isArray(value) ? value : []);
-  const types = list(raw.field_2).map((element) => element?.field_1).filter((type) => type !== undefined);
+  // The columns are the elements after the root that have no children. A root can have a type in a broken file.
+  const leaves = list(raw.field_2).slice(1).filter((element) => !(element?.field_5 > 0));
   for (const [i, column] of list(raw.field_4).flatMap((group) => [...list(group?.field_1).entries()])) {
     const stats = column?.field_3?.field_12;
     for (const value of [stats?.field_1, stats?.field_2, stats?.field_5, stats?.field_6]) {
       if (value === undefined) continue;
       if (!(value instanceof Uint8Array)) broken('a statistic of a column is not bytes');
       if (value.length > MAX_STATISTIC) throw new TooLarge(`it has a statistic of ${value.length} bytes, the limit is ${MAX_STATISTIC}`);
-      if (value.length === 0 && types[i] !== BYTE_ARRAY) broken('a statistic of a number has no bytes');
+      if (value.length === 0 && leaves[i]?.field_1 !== BYTE_ARRAY) broken('a statistic of a number has no bytes');
     }
   }
 };
