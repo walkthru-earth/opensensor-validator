@@ -369,8 +369,9 @@ With two lines the commit is the one that ends in `^{}`. Put it in the place of 
 ```
 
 npm 12 refuses packages from git by default and stops with `EALLOWGIT`. So put a file `.npmrc` with the line `allow-git=root`
-next to your `package.json`. It allows only the git packages that your own `package.json` names. npm 10 and 11 install with and
-without that line.
+in the root of your project, next to the lock file. With npm workspaces a `.npmrc` in the folder of one workspace does nothing. The
+line allows the git packages that your project names itself, and none that another package asks for. npm 10 and 11 install with
+and without it.
 
 Commit the lock file and install with `npm ci --ignore-scripts`. In a real install from GitHub, npm 11 wrote `resolved`
 with the full commit and an `integrity` value for this package. With a local git address it wrote no `integrity`, and then
