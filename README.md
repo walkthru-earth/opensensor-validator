@@ -225,8 +225,9 @@ The report then has the member `thing`, which no other run has.
 - `collection` is `missing`, `pass`, `fail` or `incomplete`. The last one means that it was not read or not checked in full.
 - `read` is the number of files that were read and could be used, as in `counts`.
 - `good` is the number of these that were checked to the end with no error. A File Item also has to be compared with its data
-  file. So nothing that was not read is good, and `json` mode, which reads no data file, finds nothing good. When the run stops
-  before the files are compared with each other, nothing is good.
+  file, so beside a data file that cannot be used it is neither good nor bad. Nothing that was not read is good, and `json`
+  mode, which reads no data file, finds nothing good. When the run stops before all files are compared with each other, nothing
+  is good.
 - `bad` is the number of files with an error, also of those that could not be used or have a wrong name. So it can be larger
   than `read`. A failed read and a link of a Catalog do not count.
 - `has_good` is true when at least one data file and one File Item are good, and `has_fault` when one of either is bad.

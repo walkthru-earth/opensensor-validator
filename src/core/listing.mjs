@@ -137,10 +137,13 @@ export const listingOf = (store, collection, spec) => {
 // addresses as URL writes them, and base ends with a slash. Undefined when the bucket does not hold the folder. It has the
 // host of the folder then, so it leads to no new one.
 export const placeAt = (base, bucket) => {
-  const bucketUrl = bucket.replace(/\/$/, '');
-  if (!base.startsWith(`${bucketUrl}/`)) return undefined;
+  const parts = base.split('/');
+  const given = bucket.replace(/\/$/, '');
+  const count = given.split('/').length;
+  const bucketUrl = parts.slice(0, count).join('/');
+  if (!isSameFolder(bucketUrl, given)) return undefined;
   try {
-    const names = base.slice(bucketUrl.length + 1).split('/').map((name) => decodeURIComponent(name));
+    const names = parts.slice(count).map((name) => decodeURIComponent(name));
     return names.length < 2 || names.some((name) => name.includes('/')) ? undefined : { bucketUrl, folder: names.join('/') };
   } catch {
     return undefined;

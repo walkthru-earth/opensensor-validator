@@ -284,6 +284,41 @@ test('a run that stops before the files are compared gives nothing good', async 
   assert.ok(stopped > 0);
 });
 
+test('a stop after a late file came takes back what was good before it', async (t) => {
+  // With a Collection, which is read again between the late file and the comparison.
+  const store = new Copy(t);
+  const late = hiding(store, /data_0300_02\./).fetcher;
+  for (const part of PARTS) {
+    const whole = await web(late, part);
+    assert.deepEqual([whole.thing.has_good, whole.counts.data_files], [true, 3]);
+    let stopped = 0;
+    for (let totalBytes = whole.transfer.bytes - 30_000; totalBytes < whole.transfer.bytes; totalBytes += 1_000) {
+      const report = await web(late, { ...part, limits: { totalBytes, concurrency: 1 } });
+      const isLast = report.findings.some((f) => f.rule === 'OST-CRL-002') && report.counts.data_files === 3;
+      if (isLast && !report.thing.has_good) stopped += 1;
+      if (!report.thing.has_good) assert.deepEqual([report.thing.data_files.good, report.thing.items.good, report.thing.collection], [0, 0, 'incomplete']);
+      else assert.equal(report.thing.data_files.good, report.counts.data_files, String(totalBytes));
+    }
+    assert.ok(stopped > 0);
+  }
+});
+
+test('in deep mode a File Item whose rows were not read is not good', async (t) => {
+  for (const report of await both(young(t), { mode: 'deep', limits: { cells: 1 } })) {
+    assert.deepEqual([report.result, rulesOf(report)], ['incomplete', ['COL-010', 'CRL-008']]);
+    assert.deepEqual(report.thing, { ...GOOD, data_files: counts(3, 0, 0), items: counts(3, 0, 0), has_good: false });
+  }
+});
+
+test('the first File Item can come after the listing while the host has no Catalog', async (t) => {
+  const store = young(t);
+  for (const part of PARTS) {
+    const report = await web(hiding(store, /\/data_[^/]*\.json$/).fetcher, part);
+    assert.deepEqual([rulesOf(report), report.result, report.thing], [['COL-010'], 'pass', GOOD]);
+    assert.match(messageOf(report, 'COL-010'), /2 year or month folders/);
+  }
+});
+
 test('the faults that the report leaves out still count', async (t) => {
   const store = young(t);
   for (let i = 0; i < 1100; i += 1) store.write(`${DAY}/x${i}.parquet`, 'x');
@@ -335,5 +370,6 @@ test('a wrong use of the two options is refused', async (t) => {
     ...[`${HOST}/other`, 'https://example.org/walkthru-earth', `${HOST}/walkthru`, at].map((bucket) => [at, { thing: true, bucket, fetcher }, /is not the address of a bucket that holds/]),
   ];
   for (const [target, options, message] of cases) await assert.rejects(validate(target, options), { constructor: (await import('../src/index.mjs')).EntryError, message }, `${target} ${JSON.stringify(options)}`);
-  for (const bucket of [`${BUCKET}/`, BUCKET, `${BASE}`]) assert.equal(typeof (await web(fetcher, { bucket })).thing.has_good, 'boolean');
+  // An address can write a letter as an escape.
+  for (const bucket of [`${BUCKET}/`, BUCKET, BASE, `${HOST}/%77alkthru-earth`]) assert.equal(typeof (await web(fetcher, { bucket })).thing.has_good, 'boolean');
 });

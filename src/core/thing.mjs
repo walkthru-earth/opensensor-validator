@@ -465,7 +465,8 @@ const checkPair = async (run, store, stem, { listed, linked, hint, late }) => {
   const hasItem = Boolean(late) || (listed ? listed.items.has(stem) : linked.has(stem));
   const hasData = listed ? listed.data.has(stem) : undefined;
   // isLate says that the Item was read although only its data file was listed, and noItem that it was asked for and is gone.
-  const pair = { stem, hasItem, isLate: false, noItem: false, item: undefined, facts: undefined };
+  // isCompared says that the Item was compared with all that the mode reads of its data file.
+  const pair = { stem, hasItem, isLate: false, noItem: false, item: undefined, facts: undefined, isCompared: false };
   // A late Item that could not be used proves nothing about its data file, so a missing one is then a gap and no fault.
   const noData = () => {
     run.noData.add(stem);
@@ -520,10 +521,12 @@ const checkPair = async (run, store, stem, { listed, linked, hint, late }) => {
   });
   if (!pair.facts) return pair;
   if (pair.item) await attempt(run, itemLabel, undefined, () => compareItem(run, itemLabel, pair.item, pair.facts));
+  pair.isCompared = pair.item !== undefined && pair.facts.footer !== undefined && !deep;
   if (!deep) return pair;
   const content = await attempt(run, dataLabel, 'PQT-001', () => readRows(read.bytes, read.metadata, store.budget.limits, () => store.budget.check()));
   if (content) await attempt(run, dataLabel, undefined, () => checkRows(run, content, pair.facts));
   if (pair.item) await attempt(run, itemLabel, undefined, () => compareRows(run, read.bytes, content?.rows, pair.facts, pair.item, itemLabel));
+  pair.isCompared = pair.item !== undefined && pair.facts.footer !== undefined && content !== undefined;
   return pair;
 };
 
@@ -701,6 +704,8 @@ const checkGone = async (run, store, gone, { pairs, stemsOf, hint }) => {
   for (const stem of takePresent(run, store, late.map((one) => one.stem), { isLate: true })) stems.add(stem);
   const newest = options.maxFiles === undefined ? stems : new Set([...stems].sort().slice(-options.maxFiles));
   const fresh = late.filter(({ stem, pair }) => !pair && newest.has(stem));
+  // The run can stop before these are compared with the others, and then nobody knows about any of them.
+  if (fresh.length > 0) run.files.pairs = undefined;
   await pool(fresh, options.concurrency, async ({ stem, doc, undated }) => { pairs.push(await checkPair(run, store, stem, { hint, late: { doc, isUnlisted: unlistedAt(`${stem}.parquet`, { undated }) } })); });
   for (const { stem, doc, pair } of late.filter((one) => one.pair)) {
     if (doc) await addItem(run, store, pair, doc);
@@ -725,7 +730,10 @@ const checkLateLinks = async (run, store, pairs, linked, opened, files) => {
   const late = pairs.filter(({ isLate, stem }) => isLate && !linked.has(stem)).map(({ stem }) => stem);
   for (const [month, stems] of Map.groupBy(late, (stem) => stem.split('/', 2).join('/'))) {
     const path = `${month}/catalog.json`;
-    if (!opened.has(month)) report.add('CRL-008', store.label(path), 'a File Item came to the month during the run, so its Catalog was not checked');
+    const year = month.split('/', 1)[0];
+    // The listing shows that the host has not begun with the Thing. So there is no Catalog to check, as in openCatalog.
+    if (!opened.has(month) && run.waiting && files && [year, month].every((folder) => !files.has(`${folder}/catalog.json`))) run.waiting.add(year).add(month);
+    else if (!opened.has(month)) report.add('CRL-008', store.label(path), 'a File Item came to the month during the run, so its Catalog was not checked');
     // One that cannot be used has its finding.
     if (!opened.get(month)) continue;
     const doc = await readDocument(run, store, path, 'catalog');

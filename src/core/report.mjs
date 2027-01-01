@@ -149,7 +149,7 @@ export class Report {
     });
     const data = facts('parquet', this.counts.data_files, (pair) => pair.facts !== undefined);
     // A File Item speaks of its data file, so it is good only when the two were compared.
-    const items = facts('json', this.counts.items, (pair) => pair.item && pair.facts !== undefined);
+    const items = facts('json', this.counts.items, (pair) => pair.isCompared);
     const own = store.label('collection.json');
     return {
       collection: isMissing ? 'missing' : bad.has(own) ? 'fail' : pairs && !open.has(own) ? 'pass' : 'incomplete',
