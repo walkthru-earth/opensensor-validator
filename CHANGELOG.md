@@ -21,9 +21,10 @@ A new option checks the folder of one Thing that has no Collection yet. **Withou
   Thing are found only by a listing, and only a Collection names the bucket. It has to be the first part of the target.
 - **The new rule `OST-COL-010` is an info.** It says that the Collection is not there yet, and that Catalogs that the host could not
   begin yet are missing too. When the Collection is there, all its rules count as before.
-- **The new member `thing` of the report** says how many data files and File Items were read, are good and are bad, whether at
-  least one of each is good in `has_good`, whether any is bad in `has_fault`, and whether the Collection is `missing`, `pass`, `fail`
-  or `incomplete`. What was not read is never good. See [README.md](README.md#a-thing-with-no-collection-yet).
+- **The new member `thing` of the report** has one word on the files in `files`, which is `good`, `fault`, `gap` or `none`. What was
+  not read or not checked in full is a `gap` and never `good`. `collection` is `missing`, `pass`, `fail` or `incomplete`. It also
+  counts how many data files and File Items were read, are good and are bad. See
+  [README.md](README.md#a-thing-with-no-collection-yet).
 
 ## v0.5.0
 

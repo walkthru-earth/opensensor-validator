@@ -78,14 +78,13 @@
     "thing": {
       "description": "How the Collection, the data files and the File Items of the one Thing are. Only a run with the option thing has it. It takes its words from the findings and adds no check. Nothing that was not read is good, and a run that stopped before the files were compared with each other has none that is good. A file that was read can be neither good nor bad. It was not checked in full then, or it is a File Item whose data file was not read or could not be used.",
       "type": "object",
-      "required": ["collection", "data_files", "items", "has_good", "has_fault"],
+      "required": ["collection", "files", "data_files", "items"],
       "additionalProperties": false,
       "properties": {
         "collection": { "description": "missing when the store has none yet, which is no fault. Else fail when it has a finding with severity error, incomplete when it was not read or not checked in full, and pass.", "enum": ["missing", "pass", "fail", "incomplete"] },
+        "files": { "description": "One word on the data files and File Items that the run was to check, the first one that fits. fault when one of them is bad. gap when one of them, or the listing that leads to them, was not checked in full, when the run stopped, when files that start more than one day after now were left out, or when nothing good was found with no listing. good when at least one data file and one File Item are good, so all that were to be checked have no fault. none when there is no such pair, such as in an empty folder. Older files that maxFiles or maxMonths left out do not count. Without a listing a file that no Catalog links stays unseen.", "enum": ["good", "fault", "gap", "none"] },
         "data_files": { "description": "The Parquet files. In json mode none is read, so none is good.", "$ref": "#/definitions/files" },
-        "items": { "description": "The File Items. One is good only when it was compared with all that the mode reads of its data file.", "$ref": "#/definitions/files" },
-        "has_good": { "description": "Whether at least one data file and at least one File Item are good.", "type": "boolean" },
-        "has_fault": { "description": "Whether a data file or a File Item is bad. False alone says nothing, since it is false too when nothing was read.", "type": "boolean" }
+        "items": { "description": "The File Items. One is good only when it was compared with all that the mode reads of its data file.", "$ref": "#/definitions/files" }
       }
     },
     "result": {

@@ -465,8 +465,9 @@ const checkPair = async (run, store, stem, { listed, linked, hint, late }) => {
   const hasItem = Boolean(late) || (listed ? listed.items.has(stem) : linked.has(stem));
   const hasData = listed ? listed.data.has(stem) : undefined;
   // isLate says that the Item was read although only its data file was listed, and noItem that it was asked for and is gone.
-  // isCompared says that the Item was compared with all that the mode reads of its data file.
-  const pair = { stem, hasItem, isLate: false, noItem: false, item: undefined, facts: undefined, isCompared: false };
+  // isCompared says that the Item was compared with all that the mode reads of its data file, and isDeadLink that only a Catalog
+  // names the Item and that it is gone.
+  const pair = { stem, hasItem, isLate: false, noItem: false, item: undefined, facts: undefined, isCompared: false, isDeadLink: false };
   // A late Item that could not be used proves nothing about its data file, so a missing one is then a gap and no fault.
   const noData = () => {
     run.noData.add(stem);
@@ -476,6 +477,7 @@ const checkPair = async (run, store, stem, { listed, linked, hint, late }) => {
   if (hasItem) {
     const item = late ? late.doc : await readDocument(run, store, itemPath, 'item');
     if (item === null) {
+      pair.isDeadLink = !listed;
       report.add('LNK-001', itemLabel, 'a month Catalog links it and it is not in the store');
       return pair;
     }

@@ -13,6 +13,10 @@ const HOST = /^(catalog\.json|items\.parquet|year=\d{4}\/(month=\d{2}\/)?(catalo
 // first folder with such a name counts, since what is below it can be any name that the owner of that Thing gave a file.
 // A path in a run on one Thing alone does not have it, and neither does a root document. All paths without it count as one.
 const THING = /^(?:.*?\/)??thing=[0-9a-f-]{36}\//;
+// What tells nothing about the data files and the File Items of a Thing when it was not read, and the Catalogs, which lead to
+// them when there is no listing.
+const NO_FILES = /^(?:collection\.json|items\.parquet|(?:year=\d{4}\/(?:month=\d{2}\/)?)?(?:README|AGENTS)\.md)$/;
+const CATALOG = /^year=\d{4}\/(?:month=\d{2}\/)?catalog\.json$/;
 // C0 and C1 controls, line separators and the marks that change the text direction.
 const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]+/g;
 export const clean = (value) => {
@@ -129,9 +133,10 @@ export class Report {
   has(name, path) { return this.#seen.get(`${PREFIX}-${name}`)?.has(path) ?? false; }
 
   // The member thing, for a run with the option thing. files has isMissing when the store has no Collection yet, and pairs
-  // with each File Item and data file that was checked to the end, or none when the run stopped before that.
-  // It goes by the paths of the rules and not by the findings, so a finding that is left out counts too.
-  thingOf(store, { isMissing = false, pairs: compared }) {
+  // with each File Item and data file that was checked to the end, or none when the run stopped before that. isListed says
+  // whether the whole folder was listed. It goes by the paths of the rules and not by the findings, so a finding that is left
+  // out counts too.
+  thingOf(store, { isMissing = false, pairs: compared }, isListed) {
     // This finding on the whole Thing says that the comparison of the files stopped.
     const pairs = this.has('CRL-010', store.label('')) ? undefined : compared;
     const bad = new Set();
@@ -150,13 +155,23 @@ export class Report {
     const data = facts('parquet', this.counts.data_files, (pair) => pair.facts !== undefined);
     // A File Item speaks of its data file, so it is good only when the two were compared.
     const items = facts('json', this.counts.items, (pair) => pair.isCompared);
+    // Whether something that the run was to check was not checked. A pair counts also when no rule names its file, such as a
+    // data file whose listed File Item is gone. A dead link of a Catalog is no file.
+    const isOpen = (path, isDone) => !bad.has(path) && !(isDone && isGood(path));
+    const isLeft = (pair) => !pair.isDeadLink && (isOpen(store.label(`${pair.stem}.parquet`), pair.facts !== undefined) || (pair.hasItem && isOpen(store.label(`${pair.stem}.json`), pair.isCompared)));
+    const [limit, nothing] = ['CRL-008', 'CRL-009'].map((name) => `${PREFIX}-${name}`);
+    // The limit rule on a Catalog can also say that what belongs to it was not looked for, which a listing does not settle.
+    const hidesFiles = (id, path) => !(NO_FILES.test(path) || this.pictures.has(path) || (isListed && id !== limit && CATALOG.test(path)));
+    const isUnread = [...this.#seen].some(([id, paths]) => INCOMPLETE.has(id) && id !== nothing && [...paths].some((path) => hidesFiles(id, path)));
+    const isGap = pairs === undefined || this.leftFuture || isUnread || pairs.some(isLeft);
+    const hasBoth = data.good > 0 && items.good > 0;
     const own = store.label('collection.json');
     return {
       collection: isMissing ? 'missing' : bad.has(own) ? 'fail' : pairs && !open.has(own) ? 'pass' : 'incomplete',
+      // With no listing and nothing good nobody knows whether there are files.
+      files: data.bad + items.bad > 0 ? 'fault' : isGap || (!isListed && !hasBoth) ? 'gap' : hasBoth ? 'good' : 'none',
       data_files: data,
       items,
-      has_good: data.good > 0 && items.good > 0,
-      has_fault: data.bad + items.bad > 0,
     };
   }
 
@@ -222,9 +237,9 @@ export const textOf = (report, { all = false, examples = 3 } = {}) => {
   lines.push(`mode ${report.mode}, ${counts.things} Things, ${counts.catalogs} Catalogs, ${counts.items} File Items, `
     + `${counts.data_files} data files, ${counts.rows} rows`);
   if (report.thing) {
-    const { collection, data_files: data, items } = report.thing;
+    const { collection, files, data_files: data, items } = report.thing;
     const of = ({ read, good, bad }) => `${read} read, ${good} good, ${bad} with a fault`;
-    lines.push(`Collection ${collection === 'missing' ? 'not there yet' : collection}, data files ${of(data)}, File Items ${of(items)}`);
+    lines.push(`Collection ${collection === 'missing' ? 'not there yet' : collection}, files ${files}, data files ${of(data)}, File Items ${of(items)}`);
   }
   lines.push(`${transfer.requests} reads, ${size(transfer.bytes)}, ${(report.duration_ms / 1000).toFixed(1)} s`);
   const changes = Object.entries(report.severity_changes).map(([id, { default: old, used }]) => `${id} from ${old} to ${used}`);

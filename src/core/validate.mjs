@@ -187,7 +187,7 @@ const checkStore = async (store, spec, given, { target, entry, folder, origins, 
     duration_ms: Date.now() - started,
     transfer: { requests: budget.requests, bytes: budget.bytes },
     ...run.stays.finish(),
-    ...(given.thing ? { thing: report.thingOf(store, run.files) } : {}),
+    ...(given.thing ? { thing: report.thingOf(store, run.files, store.local || run.listed.has(store)) } : {}),
   });
 };
 

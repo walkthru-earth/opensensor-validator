@@ -215,14 +215,30 @@ The report then has the member `thing`, which no other run has.
 ```json
 {
   "collection": "missing",
+  "files": "fault",
   "data_files": { "read": 200, "good": 199, "bad": 1 },
-  "items": { "read": 200, "good": 200, "bad": 0 },
-  "has_good": true,
-  "has_fault": true
+  "items": { "read": 200, "good": 200, "bad": 0 }
 }
 ```
 
 - `collection` is `missing`, `pass`, `fail` or `incomplete`. The last one means that it was not read or not checked in full.
+- **`files` is one word on the data files and File Items that the run was to check.** It is the first one that fits.
+
+  | `files` | Meaning |
+  | --- | --- |
+  | `fault` | At least one data file or File Item is bad |
+  | `gap` | None is known to be bad, and something was not checked in full, so nobody knows |
+  | `good` | All of them were checked with no error, and there is at least one data file and one File Item |
+  | `none` | Nothing was left unchecked, and there is not one good data file and one good File Item. The folder is empty, or no row has a position yet |
+
+- **A Thing whose files are in order has `files` `good` and `collection` `missing` or `pass`.** No other member is needed for that.
+- A `gap` is a failed read or a limit on a file or on the listing, a Catalog that came during the run or is beyond a limit, a
+  listed File Item that the store does not give, a run that stopped, and files of the future that `--max-files` or
+  `--max-months` left out. `json` mode reads no data file, so it gives a `gap` too. So does a web folder in which nothing good
+  was found with no listing. Older files that the two options left out are no `gap`, and `partial` says that there are some.
+- `files` says nothing about the Catalogs and guides of the host, which are in `result`. Without a listing it says nothing about a file
+  that no Catalog links. A link of a Catalog to a File Item that is gone is no `gap` and no `fault`, when no listing has that File
+  Item either.
 - `read` is the number of files that were read and could be used, as in `counts`.
 - `good` is the number of these that were checked to the end with no error. A File Item also has to be compared with its data
   file, so beside a data file that cannot be used it is neither good nor bad. Nothing that was not read is good, and `json`
@@ -230,9 +246,8 @@ The report then has the member `thing`, which no other run has.
   is good.
 - `bad` is the number of files with an error, also of those that could not be used or have a wrong name. So it can be larger
   than `read`. A failed read and a link of a Catalog do not count.
-- `has_good` is true when at least one data file and one File Item are good, and `has_fault` when one of either is bad.
-- **`has_fault` false alone says nothing**, since it is false too when nothing was read. So ask for `has_good` first. Look at
-  `complete` to know whether all files were read, and at `result` for everything else, such as the Catalogs of the host.
+- A file in a day folder that is no `.parquet` and no `.json`, such as `note.txt`, is not counted. It is still the error `OST-NAM-001`
+  in `result`.
 - A board writes the File Item after its data file. A run between the two can give `OST-PAR-002` for the newest file, which
   then counts as bad. So run the check again before you act on a single fault.
 
