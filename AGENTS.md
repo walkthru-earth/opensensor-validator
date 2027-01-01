@@ -15,6 +15,7 @@ A command and a library that check an OpenSensor store. Read [README.md](README.
 | `src/core/pages.mjs` | The guard before hyparquet, for every size and count a file claims, and the LZ4 decoder |
 | `src/core/parquet.mjs` | Footer and rows through hyparquet |
 | `src/core/http.mjs`, `src/core/listing.mjs` | Web reads with limits, and the anonymous S3 listing |
+| `src/core/coming.mjs` | How long a board can still be about to send a File Item or its Collection, by the upload time or the end of a file |
 | `src/core/report.mjs` | Findings, the report, the text output. `thingOf` makes the member `thing` from the findings. It is no check |
 | `src/core/places.mjs` | The member `places` of the report, where each fixed Thing was. It is no check |
 | `src/node/` | The local folder and the loader of `vendor/` |
@@ -27,6 +28,7 @@ A command and a library that check an OpenSensor store. Read [README.md](README.
 | `test/package.test.mjs` | The files of the npm package, its `exports`, and a run from the packed files alone |
 | `test/future.test.mjs` | The rule `OST-NAM-004` and the option `now`. A test with a date after 2026 gives `now`, so that no test needs the real clock |
 | `test/gap.test.mjs` | A File Item that is newer than the Collection, on its way or a fault |
+| `test/upload.test.mjs` | The upload times of a listing and of an answer, for a board that sends old files and one that stopped |
 | `test/mobility.test.mjs` | A Thing that changes between fixed and moving, and a file whose footer and File Item differ |
 | `test/listed.test.mjs` | The field `listed` of a finding, with stores that answer 403 for a missing object |
 | `test/places.test.mjs` | The member `places`, on a Thing that moves and comes back and on Items that name no usable cell |

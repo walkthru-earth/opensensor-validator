@@ -1,4 +1,5 @@
 // The checks of one Thing folder, thing=<uuid>/.
+import { isCollectionDue, isNextComing } from './coming.mjs';
 import { NoListing, NotAFile, Stopped, TooLarge, Unread } from './http.mjs';
 import { checkFooter, checkRows, compareItem, compareRows, isBox, itemWanted, templateDigestOf } from './file.mjs';
 import { listLevel, listMonth, listOther, listThing, listingOf } from './listing.mjs';
@@ -193,14 +194,6 @@ export const futureOf = (now) => {
   const [, year, month, day, hour, minute] = /^(\d+)-(\d\d)-(\d\d)T(\d\d):(\d\d)/.exec(new Date(Math.floor(latest / WINDOW_MS) * WINDOW_MS).toISOString());
   return { latest, edge: `year=${year}/month=${month}/day=${day}/data_${hour}${minute}` };
 };
-// A board writes a data file, its File Item and then the Collection. So for some time the Collection does not know a new File
-// Item, and that is no fault. A file waits for the end of its 15 minute window, so one that a restart cut short can end 15
-// minutes before its upload. The others are for the upload with its first tries again, after 30, 60, 120 and 240 seconds.
-const ON_ITS_WAY_MS = 1_800_000;
-// Whether a Collection of this updated can still get the file with this end, both in microseconds. A file can come while the
-// run reads, so it can end after now. One that ends long after it has a wrong clock, which must not hide a Collection that
-// stopped.
-const isOnItsWay = ({ now }, updated, end) => updated < end && Math.abs(end - now * 1000) <= ON_ITS_WAY_MS * 1000;
 const ALL_FUTURE = 'no file was checked, since all that were found start more than one day after the time of the run';
 const isPart = ({ maxFiles, maxMonths }) => maxFiles !== undefined || maxMonths !== undefined;
 const isLater = (path, edge) => path.slice(0, edge.length) > edge.slice(0, path.length);
@@ -447,6 +440,30 @@ const slotOf = (stem) => {
   return Date.UTC(Number(year), Number(month) - 1, Number(day), Number(name.slice(5, 7)), Number(name.slice(7, 9))) * 1000;
 };
 
+// For some time the Collection does not know a new File Item, and that is no fault. This gives a function that says whether it
+// can still get the file of a stem with this end, in microseconds. updated is that of the Collection. The files that it lacks
+// are judged together when their upload time is known. With maxFiles the oldest ones are not read, and the listing has them.
+const comingOf = (run, store, pairs, updated) => {
+  const { now, names, options, spec: { canonical } } = run;
+  const uploadedAt = (stem) => store.uploads.get(`${stem}.json`);
+  // By the end in the File Item or in the footer, since each check uses one of the two.
+  const isNewer = ({ item, facts }) => facts?.end > updated || (typeof item?.properties?.end_datetime === 'string' && canonical.microsOf(item.properties.end_datetime) > updated);
+  const isListed = (stem) => {
+    const [, year, month, day, name] = DAY.exec(stem) ?? [];
+    // A file that starts after the margin was left out and has its own finding.
+    return name !== undefined && names.test(`${name}.json`) && isDate(year, month, day) && !(isPart(options) && futureAt(run, stem) !== undefined);
+  };
+  // The second file of a window can be newer although its window is not.
+  const lacking = pairs.filter(isNewer).map(({ stem }) => stem);
+  for (const path of store.uploads.keys()) {
+    const stem = path.slice(0, -'.json'.length);
+    if (path.endsWith('.json') && isListed(stem) && slotOf(stem) > updated) lacking.push(stem);
+  }
+  const isDue = isCollectionDue(now, lacking.filter((stem) => uploadedAt(stem) !== undefined)
+    .map((stem) => ({ uploaded: uploadedAt(stem), windowEnd: slotOf(stem) / 1000 + WINDOW_MS })));
+  return (stem, end) => updated < end && (uploadedAt(stem) === undefined ? isNextComing(now, { end: end / 1000 }) : !isDue);
+};
+
 const addItem = async (run, store, pair, item) => {
   run.report.counts.items += 1;
   Object.assign(pair, { hasItem: true, item });
@@ -518,7 +535,10 @@ const checkPair = async (run, store, stem, { listed, linked, hint, late }) => {
     pair.isLate = item !== null && item !== undefined;
     // From here on it counts as listed, so its links are checked too.
     if (pair.isLate) listed?.items.add(stem);
-    if (pair.noItem) report.add('PAR-002', dataLabel, `${itemPath} is not in the store`);
+    const uploaded = store.uploads.get(dataPath);
+    if (pair.noItem && isNextComing(run.now, { uploaded, end: pair.facts.end / 1000 })) {
+      report.add('CRL-013', dataLabel, `${itemPath} is not in the store. This file ${uploaded === undefined ? `ends at ${run.spec.canonical.rfc3339(pair.facts.end)}` : `was uploaded at ${new Date(uploaded).toISOString()}`}, so the board can still be about to send it`);
+    } else if (pair.noItem) report.add('PAR-002', dataLabel, `${itemPath} is not in the store`);
     else if (item) await addItem(run, store, pair, item);
   });
   if (!pair.facts) return pair;
@@ -535,7 +555,7 @@ const checkPair = async (run, store, stem, { listed, linked, hint, late }) => {
 // The Collection against all File Items that were read. One that it can still get is compared by its start only, and the run
 // says so.
 const checkExtent = (run, store, pairs, listed) => {
-  const { report, spec, collection, options, future, hasFuture } = run;
+  const { report, spec, collection, options, future, hasFuture, isComing } = run;
   const { microsOf } = spec.canonical;
   const label = store.label('collection.json');
   const micros = (text) => (typeof text === 'string' ? microsOf(text) : NaN);
@@ -549,8 +569,8 @@ const checkExtent = (run, store, pairs, listed) => {
   const { updated } = collection;
   const start = collection.extent?.temporal?.interval?.[0]?.[0];
   const box = collection.extent?.spatial?.bbox?.[0];
-  const [known, coming] = [false, true].map((is) => seen.filter(({ end }) => isOnItsWay(run, micros(updated), end) === is));
-  if (coming.length > 0) report.add('CRL-008', label, `${coming.at(-1).stem}.json is newer and ends within ${ON_ITS_WAY_MS / 60_000} minutes of the run, so the board can still be about to write the Collection and the two were not compared in full`);
+  const [known, coming] = [false, true].map((is) => seen.filter(({ stem, end }) => isComing(stem, end) === is));
+  if (coming.length > 0) report.add('CRL-008', label, `${coming.at(-1).stem}.json is newer, and the board can still be about to write the Collection, so the two were not compared in full`);
   const late = known.filter(({ end }) => micros(updated) < end).reduce((a, b) => (a && a.end >= b.end ? a : b), undefined);
   if (late) report.add('COL-003', label, `${late.stem}.json ends later`, { expected: text(late.end), actual: updated });
   if (micros(start) > first.start) report.add('COL-004', label, `${first.stem}.json starts earlier`, { expected: text(first.start), actual: start });
@@ -571,7 +591,7 @@ const checkExtent = (run, store, pairs, listed) => {
 
 // The files of a Thing against each other. again is the Collection when it was read again, or the same one.
 const checkSeries = (run, store, pairs, again) => {
-  const { report, spec, collection, hasFuture } = run;
+  const { report, spec, collection, hasFuture, isComing } = run;
   const files = pairs.filter((p) => p.facts?.start !== undefined).map((p) => p.facts).sort((a, b) => a.start - b.start || a.end - b.end);
   let latest;
   for (const file of files) {
@@ -602,8 +622,7 @@ const checkSeries = (run, store, pairs, again) => {
   const fits = ({ facts }) => [digest, now].includes(facts.footer.template.sha256);
   if (fits(newestOf(ready))) return;
   // The Collection can still get the link of a file that is on its way.
-  const updated = typeof again?.updated === 'string' ? spec.canonical.microsOf(again.updated) : NaN;
-  const known = ready.filter((p) => !isOnItsWay(run, updated, p.facts.end));
+  const known = ready.filter((p) => !isComing(p.stem, p.facts.end));
   // checkExtent has said it already, but not of an Item whose end cannot be used.
   if (known.length < ready.length) report.add('CRL-008', store.label('collection.json'), 'its template was not compared with that of a newer file, since the board can still be about to write the Collection');
   if (known.length === 0) return;
@@ -625,12 +644,11 @@ const checkSeries = (run, store, pairs, again) => {
 // the run incomplete. again is as above.
 const mobilityOf = (value) => (['fixed', 'moving'].includes(value) ? value : undefined);
 const checkMobility = (run, store, pairs, again) => {
-  const { report, spec, collection, hasFuture } = run;
+  const { report, spec, collection, hasFuture, isComing } = run;
   const { microsOf, latestFile } = spec.canonical;
   const [before, now] = [collection, again].map((doc) => mobilityOf(doc?.['opensensor:mobility']));
   // A file that was left out is newer, and the Collection can be right for that one.
   if (before === undefined || now === undefined || hasFuture) return;
-  const updated = typeof again.updated === 'string' ? microsOf(again.updated) : NaN;
   const files = pairs.filter(({ hasItem }) => hasItem).map(({ stem, item, facts }) => {
     const props = item?.properties;
     // The footer says it, and the File Item when there is no footer to use.
@@ -639,7 +657,7 @@ const checkMobility = (run, store, pairs, again) => {
     return { name: stem.slice(stem.lastIndexOf('/') + 1), window: slotOf(stem), end, stem, mobility, isKnown: item !== undefined && mobility !== undefined && !Number.isNaN(end) };
   });
   // The board can still be about to write the Collection, or has written it with the word of a file that comes next.
-  if (files.some(({ end }) => isOnItsWay(run, updated, end))) return;
+  if (files.some(({ stem, end }) => isComing(stem, end))) return;
   const known = files.filter((file) => file.isKnown);
   if (known.length === 0) return;
   const newest = latestFile(known);
@@ -651,8 +669,10 @@ const checkMobility = (run, store, pairs, again) => {
 
 // The files that were read against the Collection and against each other.
 // latest is the Collection for the extent and the template, which can be a newer one than that of the run.
-const checkPairs = async (run, store, pairs, listed, latest = run.collection) => {
+const checkPairs = async (given, store, pairs, listed, latest = given.collection) => {
   pairs.sort((a, b) => (a.stem < b.stem ? -1 : 1));
+  const updated = typeof latest?.updated === 'string' ? given.spec.canonical.microsOf(latest.updated) : NaN;
+  const run = { ...given, isComing: comingOf(given, store, pairs, updated) };
   if (run.collection) await attempt(run, store.label('collection.json'), undefined, () => checkExtent({ ...run, collection: latest }, store, pairs, listed));
   await attempt(run, store.label(''), undefined, () => checkSeries(run, store, pairs, latest));
   await attempt(run, store.label('collection.json'), undefined, () => checkMobility(run, store, pairs, latest));
@@ -1077,6 +1097,8 @@ const newestMonths = (run, store) => {
         // At once when no more files are read, since the time can end in the next month.
         if (room() === 0) await compare();
       }
+      // The months that were listed since then can have an older upload that the Collection lacks.
+      await files?.compare(latest);
       if (total === 0) report.add('CRL-009', here, run.hasFuture ? ALL_FUTURE : view ? 'the months that were checked have no data file and no File Item' : 'no Catalog of the months that were checked links a File Item, and there is no listing');
       await compare();
       await checkOthers();

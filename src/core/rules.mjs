@@ -24,6 +24,7 @@ const table = [
   ['CRL-010', 'error', 'json', 'A check stopped on a value it did not expect, so the document was not checked in full', TOOL],
   ['CRL-011', 'error', 'json', 'A local folder holds a symbolic link or a special file, which the tool does not read', TOOL],
   ['CRL-012', 'info', 'json', 'Only the newest months were checked, as --max-months asked', TOOL],
+  ['CRL-013', 'warning', 'header', 'A data file has no File Item yet, and the board can still be about to send it', TOOL, true],
 
   ['DOC-001', 'error', 'json', 'A document is not JSON or is not the expected STAC type', `${P}, Catalog layout`],
   ['DOC-002', 'error', 'json', 'A document breaks the STAC 1.1.0 schema or the schema of an extension it names', 'STAC 1.1.0, schemas pinned in spec.json'],
@@ -112,6 +113,6 @@ export const RULES = new Map(table.map(([name, severity, mode, title, source, li
   return [id, { id, severity, mode, title, source, listing }];
 }));
 // These say that the tool does not know, which is not a fault of the store. Their severity cannot change.
-export const INCOMPLETE = new Set(['001', '002', '008', '009', '010', '011'].map((n) => `${PREFIX}-CRL-${n}`));
+export const INCOMPLETE = new Set(['001', '002', '008', '009', '010', '011', '013'].map((n) => `${PREFIX}-CRL-${n}`));
 // These say that a caller asked for the newest part only.
 export const PARTIAL = ['003', '012'].map((n) => `${PREFIX}-CRL-${n}`);

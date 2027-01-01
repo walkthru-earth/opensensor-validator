@@ -107,6 +107,10 @@ const collect = async (response, limit, budget) => {
 };
 
 export class HttpStore {
+  // When each object was uploaded, in milliseconds, as far as the store said so. A listing sets it. An answer does only for an
+  // object that no listing had, since a listing comes from the store itself and an answer can come from a server before it.
+  uploads = new Map();
+
   // base ends with a slash. origins is the set of allowed origins, shared by the stores of one run.
   constructor(base, { budget, origins, fetcher = fetch, prefix = '' }) {
     Object.assign(this, { base, budget, origins, fetcher, prefix, local: false, ignoresRange: false });
@@ -173,8 +177,17 @@ export class HttpStore {
     }
   }
 
+  // A host that makes each answer anew can give the time of the answer. That is no upload time, and it would always be new.
+  #keepUpload(path, { headers }) {
+    const [uploaded, answered] = ['last-modified', 'date'].map((name) => Date.parse(headers?.get(name) ?? ''));
+    if (!this.uploads.has(path) && !Number.isNaN(uploaded) && !(uploaded >= answered)) this.uploads.set(path, uploaded);
+  }
+
   async get(path, limit = this.budget.limits.jsonBytes) {
-    return (await this.request(new URL(path, this.base).href, { limit }))?.bytes ?? null;
+    const answer = await this.request(new URL(path, this.base).href, { limit });
+    if (answer === null) return null;
+    this.#keepUpload(path, answer);
+    return answer.bytes;
   }
 
   // The last bytes of an object and its size. whole says that the bytes are the complete object.
@@ -183,6 +196,7 @@ export class HttpStore {
       headers: { range: `bytes=-${count}` }, limit: this.budget.limits.dataBytes,
     });
     if (answer === null) return null;
+    this.#keepUpload(path, answer);
     const all = (bytes) => ({ bytes, size: bytes.length, whole: true });
     const range = answer.status === 206 && /^bytes (\d+)-(\d+)\/(\d+)$/.exec(answer.headers.get('content-range') ?? '');
     if (range) {

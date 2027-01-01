@@ -234,6 +234,15 @@ test('--thing says that a Collection is not there yet', async (t) => {
   seen.add('COL-010');
 });
 
+test('a data file that ended just before the run can still get its File Item', async (t) => {
+  const store = new Copy(t);
+  store.remove(item);
+  store.json(`${MONTH}/catalog.json`, (d) => { d.links = d.links.filter(({ href }) => !href.endsWith('/data_0315.json')); });
+  const report = await validate(store.root, { now: '2026-12-23T03:30:00Z' });
+  assert.deepEqual([newRules(report), report.result], [['CRL-013'], 'incomplete']);
+  seen.add('CRL-013');
+});
+
 test('a limit gives an incomplete result and exit code 2', async () => {
   const report = await validate(FIXTURE, { limits: { totalBytes: 50_000 } });
   assert.equal(report.result, 'incomplete');

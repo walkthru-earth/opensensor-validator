@@ -2,6 +2,42 @@
 
 What a caller sees. The pinned commit of stac-opensensor is in `spec.json`.
 
+## v0.7.0
+
+**A board that sends old files after a time offline is no longer called a fault.** It sends its Collection last, and a failed upload
+is tried again later. Until now only the end of a file counted, and that is long over for a file that waited. Now the time of its
+upload counts. This version has one new rule, `OST-CRL-013`, and checks stac-opensensor v0.2.0 at the same commit as v0.6.0. The
+other rules with their ids and severities, the shape of the report, the exports, the options and the needed Node version are
+those of v0.6.0.
+
+### What a caller must change
+
+- **The same store can get another result.** A data file with no File Item, or a Collection that is behind, gave `fail` and exit
+  code 1. While the board can still send the rest it now gives `incomplete` and exit code 2, when there is no other fault. So a
+  caller that takes only `fail` as bad sees such a fault later. In a local folder this is so for a data file with no File Item, for
+  30 minutes from its end.
+- **It can also go from `incomplete` to `fail`.** With a small `--max-files` all files that were read could be new, and a Collection that
+  stopped was not found. Now the upload times of the listing show it.
+- **A caller that looks again at a lone `OST-PAR-002` now looks for `OST-CRL-013` too.** It names the same data file. An `OST-PAR-002`
+  now says that the board had its time.
+- **A table of the rules needs a line for `OST-CRL-013`** when it names each rule. So does a list of the rules that make a run
+  `incomplete`.
+- A copy of `report.schema.json` or of the pins in `spec.json` stays as it is.
+
+### A board that is still sending
+
+- **The new rule `OST-CRL-013` says that a data file has no File Item yet and that the board can still be about to send it.** It is a
+  warning, makes the run `incomplete` and its severity cannot change. It comes for 75 minutes after the upload of the data file, and
+  then `OST-PAR-002` as before. With the option `thing` such a file is a `gap` and no `fault`.
+- **A Collection that is behind gives `OST-CRL-008` on `collection.json` for up to 8 hours while the board sends files that
+  waited.** It is the finding of v0.5.0. Before, such a run gave `OST-COL-003`. The oldest upload that the Collection lacks decides.
+- **From the first File Item that did not have to wait the Collection has 75 minutes.** Before, it had 30 minutes from the end of
+  each file. So a board that sends new files and never its Collection is found about one hour later than before, and as
+  `OST-COL-003` alone, with no `OST-CRL-008` beside it for the newest file.
+- The upload time is `LastModified` of the listing, or `Last-Modified` of the answer for a file that no listing has. In a local folder
+  and on a host that does not say it the Collection is judged as before. A data file with no File Item then has 30 minutes from
+  its end, as the Collection has, where it gave `OST-PAR-002` at once.
+
 ## v0.6.0
 
 A new option checks the folder of one Thing that has no Collection yet. **Without the option no report changes.** This version

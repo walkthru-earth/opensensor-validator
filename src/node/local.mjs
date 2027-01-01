@@ -8,6 +8,9 @@ import { NotAFile, TooLarge, Unread } from '../core/http.mjs';
 const MISSING = new Set(['ENOENT', 'ENOTDIR']);
 
 export class LocalStore {
+  // The time of a file here is that of its copy, so no upload time is known.
+  uploads = new Map();
+
   // The folder the caller names can be a link itself. root is where it really is, and links count from there.
   constructor(folder, { budget, prefix = '', root = realpathSync(resolve(folder)) }) {
     Object.assign(this, { folder: prefix === '' ? root : folder, root, budget, prefix, local: true, ignoresRange: false, links: [] });
