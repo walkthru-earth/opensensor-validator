@@ -12,7 +12,7 @@ PROFILE.md is the profile of [stac-opensensor](https://github.com/walkthru-earth
 The severity is the default. A caller can change it for a run, and the report then says so.
 
 An error is a MUST of its source that does not hold. A warning needs a person to look. An info is a fact to know.
-`OST-CRL-001`, `OST-CRL-002`, `OST-CRL-008`, `OST-CRL-009`, `OST-CRL-010` and `OST-CRL-011`
+`OST-CRL-001`, `OST-CRL-002`, `OST-CRL-008`, `OST-CRL-009`, `OST-CRL-010`, `OST-CRL-011` and `OST-CRL-013`
 say that the tool could not see everything. On their own they give the result `incomplete`, and their severity cannot change.
 
 ## The run itself
@@ -31,6 +31,7 @@ say that the tool could not see everything. On their own they give the result `i
 | OST-CRL-010 | error | json | A check stopped on a value it did not expect, so the document was not checked in full | this tool |
 | OST-CRL-011 | error | json | A local folder holds a symbolic link or a special file, which the tool does not read | this tool |
 | OST-CRL-012 | info | json | Only the newest months were checked, as --max-months asked | this tool |
+| OST-CRL-013 | warning | header \* | A data file has no File Item yet, and the board can still be about to send it | this tool |
 
 ## Any STAC document
 

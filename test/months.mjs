@@ -88,8 +88,8 @@ export class Months {
 }
 
 // Runs the check of the Thing, and gives the report with what was asked for, as paths and as the prefixes of a listing.
-export const run = async (store, { list = true, special, ...options } = {}) => {
-  const { fetcher, seen } = server(store, { list, special, pageSize: 1000 });
+export const run = async (store, { list = true, special, uploaded, answered, ...options } = {}) => {
+  const { fetcher, seen } = server(store, { list, special, uploaded, answered, pageSize: 1000 });
   const report = await validate(THING, { fetcher, ...options, limits: { ...limits, ...options.limits } });
   const asked = seen.map(({ href }) => {
     const url = new URL(href);

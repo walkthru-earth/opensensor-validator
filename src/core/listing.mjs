@@ -26,6 +26,9 @@ const field = (xml, name) => {
   return end < 0 ? undefined : unescape(xml.slice(at + open.length, end));
 };
 
+// The upload time of an object in milliseconds, or NaN. S3 writes it as 2026-12-29T10:00:32.000Z.
+const timeOf = (text) => (/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z$/.test(text) ? Date.parse(text) : NaN);
+
 // The longest key that S3 allows, in bytes. A key has at most as many characters.
 const MAX_KEY = 1024;
 
@@ -37,7 +40,7 @@ export const parsePage = (xml) => {
   // could hide a file.
   if (xml.includes('<!') || /<\/?(?:[\w.-]+:(?:Contents|CommonPrefixes)|(?:Contents|CommonPrefixes)(?!>))/.test(xml)) throw new Unread('the listing has a form that S3 does not write');
   const objects = blocks(xml, 'Contents')
-    .map((entry) => ({ key: field(entry, 'Key'), size: Number(field(entry, 'Size')) }));
+    .map((entry) => ({ key: field(entry, 'Key'), size: Number(field(entry, 'Size')), uploaded: timeOf(field(entry, 'LastModified')) }));
   const folders = blocks(xml, 'CommonPrefixes').map((entry) => field(entry, 'Prefix'));
   if (objects.some(({ key }) => key === undefined) || folders.includes(undefined)) throw new Unread('an entry of the listing has no name');
   if (objects.some(({ key }) => key.length > MAX_KEY) || folders.some((name) => name.length > MAX_KEY)) throw new Unread(`a name of the listing is longer than ${MAX_KEY} characters`);
@@ -56,7 +59,7 @@ const LEVEL_PAGES = 10;
 // of it, so the names are copied. A page can hold 2 MB and one name.
 const namesOf = (found, prefix, root) => JSON.parse(JSON.stringify(found.filter((name) => name.startsWith(prefix)).map((name) => name.slice(root.length))));
 
-// Lists one prefix of a bucket, at most so many pages. keep gives what those hold and says that it is cut. bucketUrl ends
+// Lists one prefix of a bucket, at most so many pages. The upload times go to the store, which has its own folder as root. keep gives what those hold and says that it is cut. bucketUrl ends
 // without a slash, and the names are given from root on.
 const list = async (store, bucketUrl, prefix, root, delimiter, most = Infinity, keep = false) => {
   const objects = [];
@@ -83,7 +86,10 @@ const list = async (store, bucketUrl, prefix, root, delimiter, most = Infinity, 
       throw new Unread('a page of the listing is gone');
     }
     const found = parsePage(new TextDecoder().decode(answer.bytes));
-    objects.push(...namesOf(found.objects.map(({ key }) => key), prefix, root));
+    const mine = found.objects.filter(({ key }) => key.startsWith(prefix));
+    const paths = namesOf(mine.map(({ key }) => key), prefix, root);
+    paths.forEach((path, i) => { if (!Number.isNaN(mine[i].uploaded)) store.uploads?.set(path, mine[i].uploaded); });
+    objects.push(...paths);
     folders.push(...namesOf(found.folders, prefix, root));
     names += found.objects.length + found.folders.length;
     if (names > store.budget.limits.listNames) throw new TooLarge(`the listing has more than ${store.budget.limits.listNames} names`);
