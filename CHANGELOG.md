@@ -2,29 +2,38 @@
 
 What a caller sees. The pinned commit of stac-opensensor is in `spec.json`.
 
-## Unreleased
+## v0.6.0
 
-A new option checks the folder of one Thing that has no Collection yet. **Without the option no report changes.**
+A new option checks the folder of one Thing that has no Collection yet. **Without the option no report changes.** This version
+checks stac-opensensor v0.2.0 at the same commit as v0.5.0. The other rules with their ids and severities, the exports, the other
+options and the needed Node version are those of v0.5.0.
 
 ### What a caller must change
 
-- **Nothing, when it does not use the option.**
+- **Only the pin of this tool, when it does not use the option.**
 - **A table of the rules needs a line for `OST-COL-010`** when it names each rule. It is an info and comes only with the option.
-- **A copy of `report.schema.json` needs the new member `thing`** when it is used for a run with the option.
+- **A copy of `report.schema.json` needs an update for a run with the option.** The report then has the new member `thing`, and the
+  old schema does not allow it.
 
 ### A Thing with no Collection yet
 
 - **The option `thing`, or `--thing`, takes the folder of one Thing, also when its `collection.json` is missing.** A board sends its
   Collection only when no other file waits, so a new Thing has none for a while. Before, such a target gave a message and no
-  report. Now its data files and File Items are checked with the same rules, limits and options.
+  report. Now its data files and File Items are checked with the same rules, limits and options. The target can also be the path
+  of the missing `collection.json`.
 - **The option `bucket`, or `--bucket`, is the address of the bucket that holds the folder.** On the web the files of such a
-  Thing are found only by a listing, and only a Collection names the bucket. It has to be the first part of the target.
-- **The new rule `OST-COL-010` is an info.** It says that the Collection is not there yet, and that Catalogs that the host could not
-  begin yet are missing too. When the Collection is there, all its rules count as before.
-- **The new member `thing` of the report** has one word on the files in `files`, which is `good`, `fault`, `gap` or `none`. What was
-  not read or not checked in full is a `gap` and never `good`. `collection` is `missing`, `pass`, `fail` or `incomplete`. It also
-  counts how many data files and File Items were read, are good and are bad. See
-  [README.md](README.md#a-thing-with-no-collection-yet).
+  Thing are found only by a listing, and only a Collection names the bucket. It has to be the first part of the target. Without
+  it the run finds no file and is `incomplete`. A local folder takes no `bucket`.
+- **The new rule `OST-COL-010` is an info.** It says that the Collection is not there yet. When the host has no Catalog of the year
+  yet either, that is part of it and no `OST-LNK-003`. When the Collection is there, all its rules count as before.
+- **The new member `thing` of the report says in one word how the files are.** `files` is `good`, `fault`, `gap` or `none`. What was
+  not read or not checked in full is a `gap` and never `good`. `json` mode reads no data file, so it finds nothing good.
+- The member also has `collection`, which is `missing`, `pass`, `fail` or `incomplete`, and it counts how many data files and File
+  Items were read, are good and are bad. The files of a Thing are in order when `files` is `good` and `collection` is `missing` or
+  `pass`. The text output has one line more with the same words.
+- When the read of the Collection fails, the files are still checked and `complete` is false. `OST-CRL-001` on the Collection
+  can then have the field `listed`.
+- The mode decides how much `good` says. Only `deep` mode reads the rows. See [README.md](README.md#a-thing-with-no-collection-yet).
 
 ## v0.5.0
 
