@@ -42,6 +42,7 @@ const table = [
   ['COL-007', 'error', 'json', 'The partition glob of the Collection names another Thing', `${P}, Partitions`],
   ['COL-008', 'error', 'header', 'The template link of the Collection is not the template of the newest file', `${P}, Writers`],
   ['COL-009', 'warning', 'json', 'The mobility of the Collection is not that of the newest file with a File Item. A board writes the file first and the Collection after it', `${P}, Writers`],
+  ['COL-010', 'info', 'json', 'The Thing has no Collection yet. A board sends it after all other files. Only a run with --thing says this', `${P}, Writers`],
 
   ['LNK-001', 'error', 'json', 'A link names a document that is not in the store', `${P}, Portolan`],
   ['LNK-002', 'error', 'json', 'A File Item is not linked by its month Catalog', `${P}, Portolan`, true],

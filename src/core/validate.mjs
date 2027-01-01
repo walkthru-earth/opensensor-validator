@@ -1,7 +1,7 @@
 // The entry point of the checks. It imports nothing of Node, so the same code can run in a browser.
 import pkg from '../../package.json' with { type: 'json' };
 import { Budget, HttpStore, LIMITS, NoListing, NotAFile, Stopped, TooLarge, Unread, isPublicHttps } from './http.mjs';
-import { isSameFolder, listThings, placeIn } from './listing.mjs';
+import { isSameFolder, listThings, placeAt, placeIn } from './listing.mjs';
 import { Places } from './places.mjs';
 import { Report, severitiesOf, show } from './report.mjs';
 import { MODES } from './rules.mjs';
@@ -39,11 +39,14 @@ const timeOf = (text) => {
 
 const checkOptions = (options) => {
   if (!isObject(options)) throw new EntryError('options is an object');
-  const { mode = 'header', list = true, maxFiles, maxMonths, now, allowHosts = [], limits = {}, severity, signal, fetcher, ...others } = options;
+  const { mode = 'header', list = true, maxFiles, maxMonths, now, thing = false, bucket, allowHosts = [], limits = {}, severity, signal, fetcher, ...others } = options;
   // A typing error in an option must not turn a check off without a word.
   const unknown = Object.keys(others);
   if (unknown.length > 0) throw new EntryError(`${unknown.map((name) => show(name)).join(', ')} is not an option`);
   if (typeof list !== 'boolean') throw new EntryError('list is true or false');
+  if (typeof thing !== 'boolean') throw new EntryError('thing is true or false');
+  if (bucket !== undefined && !thing) throw new EntryError('bucket is only for a run with thing');
+  if (bucket !== undefined && !(typeof bucket === 'string' && isPublicHttps(bucket) && !/[?#]/.test(bucket))) throw new EntryError('bucket is a public https URL with no query and no fragment');
   if (!Array.isArray(allowHosts)) throw new EntryError('allowHosts is a list of host names');
   if (signal !== undefined && !(signal instanceof AbortSignal)) throw new EntryError('signal is an AbortSignal');
   if (fetcher !== undefined && typeof fetcher !== 'function') throw new EntryError('fetcher is a function with the shape of fetch');
@@ -64,7 +67,7 @@ const checkOptions = (options) => {
   } catch (e) {
     throw new EntryError(e.message);
   }
-  return { mode, list, maxFiles, maxMonths, now: timeOf(now), allowHosts, severities, signal, limits: all, concurrency: all.concurrency };
+  return { mode, list, maxFiles, maxMonths, now: timeOf(now), thing, bucket, allowHosts, severities, signal, limits: all, concurrency: all.concurrency };
 };
 
 const checkRoot = async (run, store) => {
@@ -146,21 +149,26 @@ const checkRoot = async (run, store) => {
 };
 
 // Checks what a store holds. entry is catalog.json or collection.json, or undefined to try both.
-const checkStore = async (store, spec, given, { target, entry, folder, origins, budget }) => {
+// place is where the caller says that the Thing is listed, for a Thing whose Collection does not say it yet.
+const checkStore = async (store, spec, given, { target, entry, folder, origins, budget, place }) => {
+  const named = THING_FOLDER.exec(folder)?.[1];
+  if (given.thing && (entry === 'catalog.json' || !named)) throw new EntryError('with thing the target is a folder whose name is thing= and a UUID in lower case, or its collection.json');
   const report = new Report(given.severities);
   const started = Date.now();
   // The present for the whole run, from the caller or from the clock.
   const now = given.now ?? started;
   // places is where the Things are listed, and listed has the Things whose listing was read to the end. stays has the cells
   // of the File Items, for the member places of the report.
-  const run = { report, spec, options: given, origins, now, future: futureOf(now), places: [], stays: new Places(spec.canonical), listed: new Set(), names: new RegExp(`^${spec.canonical.FILE_NAME}\\.(?:parquet|json)$`) };
+  // files is for the member thing of the report. It has the state of the Collection and the files that were checked to the end.
+  const run = { report, spec, options: given, origins, place, files: {}, now, future: futureOf(now), places: [], stays: new Places(spec.canonical), listed: new Set(), names: new RegExp(`^${spec.canonical.FILE_NAME}\\.(?:parquet|json)$`) };
   try {
-    const isThing = entry === 'collection.json' || (entry === undefined && THING_FOLDER.test(folder));
+    const isThing = entry === 'collection.json' || (entry === undefined && named !== undefined);
     const found = isThing ? false : await checkRoot(run, store);
-    if (!found) {
+    if (given.thing) await checkThing(run, store, named);
+    else if (!found) {
       if (entry === 'catalog.json') throw new EntryError(`${target} has no catalog.json`);
       if (await store.tail('collection.json', 16) === null) throw new EntryError(`${target} has no ${entry ?? 'catalog.json or collection.json'}`);
-      await checkThing(run, store, THING_FOLDER.exec(folder)?.[1]);
+      await checkThing(run, store, named);
     }
   } catch (e) {
     if ([Unread, NotAFile, TooLarge, NoListing].some((kind) => e instanceof kind)) throw new EntryError(`${target} could not be read, ${e.message}`);
@@ -179,6 +187,7 @@ const checkStore = async (store, spec, given, { target, entry, folder, origins, 
     duration_ms: Date.now() - started,
     transfer: { requests: budget.requests, bytes: budget.bytes },
     ...run.stays.finish(),
+    ...(given.thing ? { thing: report.thingOf(store, run.files, store.local || run.listed.has(store)) } : {}),
   });
 };
 
@@ -198,15 +207,18 @@ export const validateUrl = async (target, spec, options = {}) => {
   // The folders above it are never decoded, so any escape in them is fine.
   const folder = decoded(base.split('/').at(-2));
   if (folder === undefined) throw new EntryError(`the last folder of ${target} has a percent escape that is not UTF-8 text`);
+  const place = given.bucket === undefined ? undefined : placeAt(base, new URL(given.bucket).href);
+  if (given.bucket !== undefined && !place) throw new EntryError(`${given.bucket} is not the address of a bucket that holds ${target}`);
   const budget = new Budget(given.limits, given.signal);
   const origins = new Set([url.origin, ...given.allowHosts.map((host) => `https://${host}`)]);
   const store = new HttpStore(base, { budget, origins, ...(options.fetcher ? { fetcher: options.fetcher } : {}) });
-  return checkStore(store, spec, given, { target, entry, origins, budget, folder });
+  return checkStore(store, spec, given, { target, entry, origins, budget, folder, place });
 };
 
 // Checks a store that the caller opened, such as a local folder. open takes the budget and returns the store.
 export const validateFolder = async (target, spec, open, options = {}) => {
   const given = checkOptions(options);
+  if (given.bucket !== undefined) throw new EntryError('bucket is for a target on the web');
   const [base, entry] = split(target);
   const budget = new Budget(given.limits, given.signal);
   const store = open(base, budget);

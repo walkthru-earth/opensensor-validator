@@ -138,20 +138,21 @@ const reportLinks = ({ report }, store, paths) => {
 };
 
 // Where the Thing is listed on the web, or undefined when nobody can ask for that.
-const placeOf = ({ report, options, spec }, store, collection) => {
+const placeOf = ({ report, options, spec, place: given }, store, collection) => {
   const label = store.label('');
   if (!options.list) {
     report.add('CRL-004', label, 'the listing is switched off');
     return undefined;
   }
-  const place = collection ? listingOf(store, collection, spec) : { reason: 'there is no Collection that names the store' };
+  const place = collection ? listingOf(store, collection, spec)
+    : given ? { ...given, mayBeEmpty: true } : { reason: `there is no Collection that names the store${options.thing ? ', and the option bucket was not given' : ''}` };
   if (!place.reason) return place;
   report.add('CRL-004', label, place.reason);
   return undefined;
 };
-// The Collection was read from this folder a moment ago, so a listing without it is not a true one.
-const checkListing = (hasCollection) => {
-  if (!hasCollection) throw new Unread('the listing does not have the Collection that was just read');
+// When the Collection was read from this folder a moment ago, a listing without it is not a true one.
+const checkListing = ({ collection }, hasCollection) => {
+  if (collection && !hasCollection) throw new Unread('the listing does not have the Collection that was just read');
 };
 
 // The objects of the Thing folder, with has and keys, or undefined when the store gives no listing.
@@ -165,7 +166,7 @@ const listFiles = async (run, store, collection) => {
   if (!place) return undefined;
   return attempt(run, store.label(''), undefined, async () => {
     const files = await listThing(store, place);
-    checkListing(files.has('collection.json'));
+    checkListing({ collection }, files.has('collection.json'));
     run.places.push(place);
     run.listed.add(store);
     return files;
@@ -340,12 +341,15 @@ const takeLeftover = (run, store, paths) => {
 
 // Reads the Catalog of a year or month folder. isLinked is undefined when the parent could not be read, and then nothing
 // is said about its link. hasItems says that the listing has File Items in the folder. isUnlisted is that of unlistedCatalog.
+// waiting of the run is set while the Thing has no Collection yet, and gets the folders that have no Catalog.
 const openCatalog = async (run, store, folder, isLinked, hasItems, isUnlisted) => {
-  const { report, thing } = run;
+  const { report, thing, waiting } = run;
   const path = `${folder}/catalog.json`;
   const doc = await readDocument(run, store, path, 'catalog', isUnlisted);
   if (doc === null) {
     if (isLinked) report.add('LNK-001', store.label(path), 'its parent links it and it is not in the store');
+    // The host makes the Catalogs of a Thing from its Collection on. Once there is one of the year, it has begun.
+    else if (hasItems && waiting && (!folder.includes('/') || waiting.has(folder.split('/', 1)[0]))) waiting.add(folder);
     else if (hasItems) report.add('LNK-003', store.label(path), 'the folder has File Items and no Catalog');
     return undefined;
   }
@@ -461,7 +465,9 @@ const checkPair = async (run, store, stem, { listed, linked, hint, late }) => {
   const hasItem = Boolean(late) || (listed ? listed.items.has(stem) : linked.has(stem));
   const hasData = listed ? listed.data.has(stem) : undefined;
   // isLate says that the Item was read although only its data file was listed, and noItem that it was asked for and is gone.
-  const pair = { stem, hasItem, isLate: false, noItem: false, item: undefined, facts: undefined };
+  // isCompared says that the Item was compared with all that the mode reads of its data file, and isDeadLink that only a Catalog
+  // names the Item and that it is gone.
+  const pair = { stem, hasItem, isLate: false, noItem: false, item: undefined, facts: undefined, isCompared: false, isDeadLink: false };
   // A late Item that could not be used proves nothing about its data file, so a missing one is then a gap and no fault.
   const noData = () => {
     run.noData.add(stem);
@@ -471,6 +477,7 @@ const checkPair = async (run, store, stem, { listed, linked, hint, late }) => {
   if (hasItem) {
     const item = late ? late.doc : await readDocument(run, store, itemPath, 'item');
     if (item === null) {
+      pair.isDeadLink = !listed;
       report.add('LNK-001', itemLabel, 'a month Catalog links it and it is not in the store');
       return pair;
     }
@@ -516,10 +523,12 @@ const checkPair = async (run, store, stem, { listed, linked, hint, late }) => {
   });
   if (!pair.facts) return pair;
   if (pair.item) await attempt(run, itemLabel, undefined, () => compareItem(run, itemLabel, pair.item, pair.facts));
+  pair.isCompared = pair.item !== undefined && pair.facts.footer !== undefined && !deep;
   if (!deep) return pair;
   const content = await attempt(run, dataLabel, 'PQT-001', () => readRows(read.bytes, read.metadata, store.budget.limits, () => store.budget.check()));
   if (content) await attempt(run, dataLabel, undefined, () => checkRows(run, content, pair.facts));
   if (pair.item) await attempt(run, itemLabel, undefined, () => compareRows(run, read.bytes, content?.rows, pair.facts, pair.item, itemLabel));
+  pair.isCompared = pair.item !== undefined && pair.facts.footer !== undefined && content !== undefined;
   return pair;
 };
 
@@ -697,6 +706,8 @@ const checkGone = async (run, store, gone, { pairs, stemsOf, hint }) => {
   for (const stem of takePresent(run, store, late.map((one) => one.stem), { isLate: true })) stems.add(stem);
   const newest = options.maxFiles === undefined ? stems : new Set([...stems].sort().slice(-options.maxFiles));
   const fresh = late.filter(({ stem, pair }) => !pair && newest.has(stem));
+  // The run can stop before these are compared with the others, and then nobody knows about any of them.
+  if (fresh.length > 0) run.files.pairs = undefined;
   await pool(fresh, options.concurrency, async ({ stem, doc, undated }) => { pairs.push(await checkPair(run, store, stem, { hint, late: { doc, isUnlisted: unlistedAt(`${stem}.parquet`, { undated }) } })); });
   for (const { stem, doc, pair } of late.filter((one) => one.pair)) {
     if (doc) await addItem(run, store, pair, doc);
@@ -721,7 +732,10 @@ const checkLateLinks = async (run, store, pairs, linked, opened, files) => {
   const late = pairs.filter(({ isLate, stem }) => isLate && !linked.has(stem)).map(({ stem }) => stem);
   for (const [month, stems] of Map.groupBy(late, (stem) => stem.split('/', 2).join('/'))) {
     const path = `${month}/catalog.json`;
-    if (!opened.has(month)) report.add('CRL-008', store.label(path), 'a File Item came to the month during the run, so its Catalog was not checked');
+    const year = month.split('/', 1)[0];
+    // The listing shows that the host has not begun with the Thing. So there is no Catalog to check, as in openCatalog.
+    if (!opened.has(month) && run.waiting && files && [year, month].every((folder) => !files.has(`${folder}/catalog.json`))) run.waiting.add(year).add(month);
+    else if (!opened.has(month)) report.add('CRL-008', store.label(path), 'a File Item came to the month during the run, so its Catalog was not checked');
     // One that cannot be used has its finding.
     if (!opened.get(month)) continue;
     const doc = await readDocument(run, store, path, 'catalog');
@@ -742,6 +756,8 @@ const comparison = (run, store, pairs, listed) => {
       const found = [];
       await checkPairs({ ...run, report: { add: (...finding) => found.push(finding) } }, store, pairs, listed, latest);
       held = found;
+      // Only what came to this point was checked to the end.
+      if (run.options.thing) run.files.pairs = [...pairs];
     },
     tell: () => {
       const open = new Set();
@@ -1002,7 +1018,7 @@ const newestMonths = (run, store) => {
         level: async (path) => {
           const found = await listLevel(store, place, path);
           if (path === '') {
-            checkListing(found.files.includes('collection.json'));
+            checkListing(run, found.files.includes('collection.json'));
             run.places.push(place);
           }
           return found;
@@ -1041,7 +1057,7 @@ const newestMonths = (run, store) => {
         chosen += late.chosen;
         more = late.chosen;
         total += late.total;
-        const newest = store.local ? latest : await readAgain(run, store);
+        const newest = store.local || !run.collection ? latest : await readAgain(run, store);
         const seen = new Set([...yearLinks(), ...linkedYears(latest), ...later, ...years.map(({ folder }) => folder)]);
         reportNewYears(run, store, newest, (year) => seen.has(year) || isLeftOut(year));
         await files.compare(newest);
@@ -1092,16 +1108,42 @@ const pictureOf = (collection) => {
   return typeof picture === 'string' && /^\.\/[A-Za-z0-9._-]+$/.test(picture) ? picture.slice(2) : undefined;
 };
 
+// For the option thing, when no Collection could be used before the listing. doc is null when the store had none. names has
+// what is at the top of the folder, or is undefined with no listing. A board sends the Collection last, so it can have come
+// since. Without it no Catalog of the host has to be there, and that is no fault. Returns the Collection, or undefined.
+const awaitCollection = async (run, store, before, names) => {
+  const label = store.label('collection.json');
+  const isListed = names?.has('collection.json');
+  if (before === undefined) {
+    // The read failed, so the finding says that. The listing still shows that the host has nothing to begin with.
+    if (names && !isListed && run.report.has('CRL-001', label)) run.waiting = new Set();
+    return undefined;
+  }
+  if (isListed) {
+    const doc = await readDocument(run, store, 'collection.json', 'collection');
+    if (doc === null) run.report.add('CRL-001', label, 'the listing has it and the store does not give it');
+    return doc ?? undefined;
+  }
+  const waiting = new Set();
+  run.waiting = waiting;
+  run.files.isMissing = true;
+  run.report.add('COL-010', label, () => `it is not there yet, so nothing was compared with it${waiting.size > 0 ? `. ${plural(waiting.size, 'year or month folder')} with File Items ${waiting.size === 1 ? 'has' : 'have'} no Catalog yet, which is part of this` : ''}`);
+  return undefined;
+};
+
 // store is rooted at the Thing folder. Returns the Collection, or null when it is missing.
 export const checkThing = async (parent, store, thing) => {
   const { report, options } = parent;
   report.counts.things += 1;
   const label = store.label('collection.json');
-  let collection = await readDocument(parent, store, 'collection.json', 'collection');
-  if (collection === null) report.add('LNK-001', label, 'the Thing has no Collection');
-  const run = { ...parent, thing: thing ?? collection?.id, collection: collection ?? undefined, laterLinks: [], goneReads: 0, leftovers: 0, newer: new Set(), noData: new Set() };
+  const run = { ...parent, laterLinks: [], goneReads: 0, leftovers: 0, newer: new Set(), noData: new Set() };
+  // A store that says 403 for a missing object can still have a listing that shows that the Collection is not there.
+  let collection = await readDocument(run, store, 'collection.json', 'collection', options.thing ? unlisted(run, store) : undefined);
+  if (collection === null && !options.thing) report.add('LNK-001', label, 'the Thing has no Collection');
+  const keepPicture = () => pictureOf(collection) && report.pictures.add(store.label(pictureOf(collection)));
+  Object.assign(run, { thing: thing ?? collection?.id, collection: collection ?? undefined });
   // Before the listing, which can already have a finding about it.
-  if (pictureOf(collection)) report.pictures.add(store.label(pictureOf(collection)));
+  keepPicture();
   const newest = options.maxMonths === undefined ? undefined : newestMonths(run, store);
   const linkedBefore = linkedYears(collection);
   const files = newest ? await newest.start() : await listFiles(run, store, collection);
@@ -1109,6 +1151,11 @@ export const checkThing = async (parent, store, thing) => {
   if (files && !store.local && collection) {
     collection = await readAgain(run, store);
     Object.assign(run, { thing: thing ?? collection.id, collection });
+  }
+  if (!collection && options.thing) {
+    collection = await awaitCollection(run, store, collection, files);
+    run.collection = collection;
+    keepPicture();
   }
   const id = run.thing;
   if (collection) {

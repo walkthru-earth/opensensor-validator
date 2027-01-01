@@ -27,7 +27,8 @@ node bin/cli.mjs path/to/store
 node bin/cli.mjs https://data.source.coop/walkthru-earth/opensensor-space/dev/
 ```
 
-The target is a store, one Thing folder, or its `catalog.json` or `collection.json`. The tool only reads.
+The target is a store, one Thing folder, or its `catalog.json` or `collection.json`. The tool only reads. For a new Thing that
+has no Collection yet see [A Thing with no Collection yet](#a-thing-with-no-collection-yet).
 
 | Mode | Reads | Finds |
 | --- | --- | --- |
@@ -164,6 +165,7 @@ These findings can have it.
 - `OST-CRL-001` on a File Item that a month Catalog links, and on the data file of such an Item. Neither has it when the
   listing does not have that month Catalog, since the link is then newer than the listing.
 - `OST-CRL-001` on the File Item of a listed data file.
+- `OST-CRL-001` on the Collection, with the option `thing` only.
 - `OST-CRL-001` on a year or month Catalog that its parent links. It has no field when the link is known to be newer than
   the listing. That is a year that the Collection links only since then, and a month of a year Catalog that is not in the
   listing itself. A Catalog that no document links has no field either.
@@ -180,6 +182,74 @@ result.
 
 `--json` prints the report and `--output <file>` writes it. Its schema is
 [schema/report.schema.json](schema/report.schema.json).
+
+## A Thing with no Collection yet
+
+A board sends its Collection only when no other file waits. So a new Thing has data files and File Items for a while and no
+`collection.json`, and without more a run on it ends with a message and no report. `--thing` names the folder of one Thing and
+checks it anyway.
+
+```bash
+node bin/cli.mjs --thing --bucket https://data.example.org/bucket --max-files 200 'https://data.example.org/bucket/net/thing=<uuid>/'
+```
+
+- The target is a folder whose name is `thing=` and a UUID in lower case, or the `collection.json` in it, also when that is
+  missing. Another target is a wrong call.
+- **On the web it needs `--bucket`, the address of the bucket that holds the folder.** Only a Collection names its bucket, so
+  without one the tool does not know whom to ask for the listing, and it does not guess. The bucket has to be the first part of the
+  target, so it leads to no other host. Without it, or when the store refuses a listing, no file is found and the run is
+  `incomplete`. A usable Collection still names the bucket itself, and then `--bucket` is not used. A local folder takes no
+  `--bucket`.
+- **A missing Collection is the info `OST-COL-010`.** It is no error, and the run can pass. All rules that need no Collection
+  hold as usual. Those that compare with it have nothing to compare, such as the template and its set of columns.
+- The host makes the year and month Catalogs. When the year has none yet either, that is part of the same info and not
+  `OST-LNK-003`. Catalogs that are there are checked.
+- **When the Collection is there, all its rules count as in a run without the option.** That is also so when it comes before
+  the listing is read.
+- When the read of the Collection fails, the run is `incomplete` with `OST-CRL-001`, and the files are still checked. Some stores
+  say 403 for a missing object, and then the finding has `listed` false.
+- The limits on time, bytes and names are the same.
+
+The report then has the member `thing`, which no other run has.
+
+```json
+{
+  "collection": "missing",
+  "files": "fault",
+  "data_files": { "read": 200, "good": 199, "bad": 1 },
+  "items": { "read": 200, "good": 200, "bad": 0 }
+}
+```
+
+- `collection` is `missing`, `pass`, `fail` or `incomplete`. The last one means that it was not read or not checked in full.
+- **`files` is one word on the data files and File Items that the run was to check.** It is the first one that fits.
+
+  | `files` | Meaning |
+  | --- | --- |
+  | `fault` | At least one data file or File Item is bad |
+  | `gap` | None is known to be bad, and something was not checked in full, so nobody knows |
+  | `good` | All of them were checked with no error, and there is at least one data file and one File Item |
+  | `none` | Nothing was left unchecked, and there is not one good data file and one good File Item. The folder is empty, or no row has a position yet |
+
+- **A Thing whose files are in order has `files` `good` and `collection` `missing` or `pass`.** No other member is needed for that.
+- A `gap` is a failed read or a limit on a file or on the listing, a Catalog that came during the run or is beyond a limit, a
+  listed File Item that the store does not give, a run that stopped, and files of the future that `--max-files` or
+  `--max-months` left out. `json` mode reads no data file, so it gives a `gap` too. So does a web folder in which nothing good
+  was found with no listing. Older files that the two options left out are no `gap`, and `partial` says that there are some.
+- `files` says nothing about the Catalogs and guides of the host, which are in `result`. Without a listing it says nothing about a file
+  that no Catalog links. A link of a Catalog to a File Item that is gone is no `gap` and no `fault`, when no listing has that File
+  Item either.
+- `read` is the number of files that were read and could be used, as in `counts`.
+- `good` is the number of these that were checked to the end with no error. A File Item also has to be compared with its data
+  file, so beside a data file that cannot be used it is neither good nor bad. Nothing that was not read is good, and `json`
+  mode, which reads no data file, finds nothing good. When the run stops before all files are compared with each other, nothing
+  is good.
+- `bad` is the number of files with an error, also of those that could not be used or have a wrong name. So it can be larger
+  than `read`. A failed read and a link of a Catalog do not count.
+- A file in a day folder that is no `.parquet` and no `.json`, such as `note.txt`, is not counted. It is still the error `OST-NAM-001`
+  in `result`.
+- A board writes the File Item after its data file. A run between the two can give `OST-PAR-002` for the newest file, which
+  then counts as bad. So run the check again before you act on a single fault.
 
 ## Where a Thing is and was
 
@@ -439,6 +509,8 @@ This table is the whole contract. No other file of the package can be imported b
 | `list` | `true` | Ask a web store for a listing |
 | `maxFiles` | all | Only the newest files of each Thing. `partial` is true when that leaves a file out. Files that start more than one day after `now` are never among them |
 | `maxMonths` | all | Only the newest months of each Thing. `partial` is true when that leaves a month out. `maxFiles` then picks from these months |
+| `thing` | `false` | The target is the folder of one Thing, whose Collection can be missing. The report then has the member `thing`. See [A Thing with no Collection yet](#a-thing-with-no-collection-yet) |
+| `bucket` | none | With `thing`, the https address of the bucket that holds the folder, to list it while no Collection names the bucket |
 | `now` | the clock | The time of the run for `OST-NAM-004` and for a Collection that is on its way, as UTC text such as `'2026-12-26T12:00:00Z'` |
 | `severity` | `{}` | Another severity by rule id |
 | `allowHosts` | `[]` | Hosts that a redirect may lead to |

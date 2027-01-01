@@ -15,7 +15,7 @@ A command and a library that check an OpenSensor store. Read [README.md](README.
 | `src/core/pages.mjs` | The guard before hyparquet, for every size and count a file claims, and the LZ4 decoder |
 | `src/core/parquet.mjs` | Footer and rows through hyparquet |
 | `src/core/http.mjs`, `src/core/listing.mjs` | Web reads with limits, and the anonymous S3 listing |
-| `src/core/report.mjs` | Findings, the report, the text output |
+| `src/core/report.mjs` | Findings, the report, the text output. `thingOf` makes the member `thing` from the findings. It is no check |
 | `src/core/places.mjs` | The member `places` of the report, where each fixed Thing was. It is no check |
 | `src/node/` | The local folder and the loader of `vendor/` |
 | `schema/report.schema.json` | The contract of the JSON report |
@@ -30,6 +30,7 @@ A command and a library that check an OpenSensor store. Read [README.md](README.
 | `test/mobility.test.mjs` | A Thing that changes between fixed and moving, and a file whose footer and File Item differ |
 | `test/listed.test.mjs` | The field `listed` of a finding, with stores that answer 403 for a missing object |
 | `test/places.test.mjs` | The member `places`, on a Thing that moves and comes back and on Items that name no usable cell |
+| `test/thing.test.mjs` | The options `thing` and `bucket`, a Thing with no Collection yet, and the member `thing` of the report |
 | `test/months.test.mjs`, `test/months.mjs` | The option `maxMonths` and the limit of the findings, on a Thing of many months in memory |
 | `test/listing.test.mjs` | The memory of a long listing, and links that are newer than the listing |
 | `test/version.test.mjs` | Stores of another version of stac-opensensor than the pinned one, and the bytes of the made fixture |

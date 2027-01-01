@@ -226,6 +226,14 @@ test('--max-months checks the newest months and says so', async (t) => {
   seen.add('CRL-012');
 });
 
+test('--thing says that a Collection is not there yet', async (t) => {
+  const store = new Copy(t);
+  store.remove(collection);
+  const report = await validate(store.at(EPAPER), { thing: true });
+  assert.deepEqual([newRules(report), report.result], [['COL-010'], 'pass']);
+  seen.add('COL-010');
+});
+
 test('a limit gives an incomplete result and exit code 2', async () => {
   const report = await validate(FIXTURE, { limits: { totalBytes: 50_000 } });
   assert.equal(report.result, 'incomplete');
