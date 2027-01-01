@@ -148,7 +148,7 @@ Both are warnings and make the run `incomplete`, so look again later.
 - **The Collection has up to 8 hours while the board sends files that waited.** A file that went up more than 30 minutes after the end
   of its 15 minute window had to wait. The files of one month take about 7 hours, as an estimate from 91 files in 771 seconds.
 - **The Collection has 75 minutes from the first File Item that did not have to wait.** Nothing older is left to send then. So a
-  board that sends new files and no longer its Collection is found after 75 minutes.
+  board that sends new files and no longer its Collection is found after 75 minutes, when its clock is right.
 - The oldest upload that the Collection lacks decides, so new files never give it more time. With `--max-files` this is also a
   File Item that the run did not read, when there is a listing. With `--max-months` it is one of the months that were checked.
 - **Without an upload time the end of the file counts, and it has 30 minutes.** That is so in a local folder, since a copy makes each
@@ -158,6 +158,12 @@ Both are warnings and make the run `incomplete`, so look again later.
 - `OST-COL-004` still looks at the start of each File Item. When the Collection has the end of a File Item, it was written after it
   and has to fit at once.
 - A board that loses its network between two uploads can need longer. Such a run gives the fault until the board is back.
+- **A missing or stopped Collection can take 8 to 9.2 hours to find.** A clock that is more than 30 minutes behind makes each file
+  look like one that waited, and that took about 8 hours. A board that was a week behind and sent one old file each hour took 9.2
+  hours. Both were measured with simulated stores, from the moment the fault began.
+- **A file that is put again gets a new upload time, and its time begins again.** This can happen only in a store where a name can be
+  written more than once. A data file that is put again each hour never gives `OST-PAR-002`. So take an `OST-CRL-013` on the same
+  file for more than a day as a fault.
 - A copy of a store on the web makes all files new. So for these times after the copy a fault is not decided.
 
 The report holds at most 1000 findings of one rule for each kind of document, so a host with many broken Catalogs never
@@ -463,7 +469,7 @@ There is no npm release. Install it from GitHub by the full commit. [CHANGELOG.m
 caller. This prints the commit of a release, and nothing when there is no such tag.
 
 ```bash
-git ls-remote https://github.com/walkthru-earth/opensensor-validator refs/tags/v0.6.0 'refs/tags/v0.6.0^{}'
+git ls-remote https://github.com/walkthru-earth/opensensor-validator refs/tags/v0.7.0 'refs/tags/v0.7.0^{}'
 ```
 
 With two lines the commit is the one that ends in `^{}`. Put it in the place of `<40 hex>`. A tag can move and a commit cannot, so do not install by the tag.

@@ -1,6 +1,6 @@
 {
   "name": "opensensor-validator",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Checks an OpenSensor store, its STAC documents and its Parquet files",
   "private": true,
   "type": "module",
