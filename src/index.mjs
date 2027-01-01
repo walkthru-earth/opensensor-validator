@@ -2,7 +2,7 @@
 //   import { validate, exitCodeOf } from '<this package>';
 //   const report = await validate('https://example.org/store/', { mode: 'header' });
 import { statSync } from 'node:fs';
-import { resolve, sep } from 'node:path';
+import { basename, dirname, resolve, sep } from 'node:path';
 import { EntryError, validateFolder, validateUrl } from './core/validate.mjs';
 import { LocalStore } from './node/local.mjs';
 import { loadSpec } from './node/spec.mjs';
@@ -15,10 +15,15 @@ export const validate = async (target, options = {}) => {
   if (typeof target !== 'string' || target === '') throw new EntryError('the target is a folder or an https URL, as text');
   spec ??= loadSpec();
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(target)) return validateUrl(target, spec, options);
-  const path = resolve(target);
+  let path = resolve(target);
   let facts;
   try {
     facts = statSync(path, { throwIfNoEntry: false });
+    // With the option thing the Collection can be missing, and its path still names the folder.
+    if (!facts && options?.thing === true && basename(path) === 'collection.json') {
+      path = dirname(path);
+      facts = statSync(path, { throwIfNoEntry: false });
+    }
   } catch (e) {
     throw new EntryError(`the target could not be read, ${e.code}`);
   }

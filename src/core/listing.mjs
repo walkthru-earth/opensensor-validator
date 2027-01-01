@@ -133,6 +133,20 @@ export const listingOf = (store, collection, spec) => {
   return place;
 };
 
+// The same from the address of the bucket that a caller gave, for a Thing with no Collection that names one. Both are
+// addresses as URL writes them, and base ends with a slash. Undefined when the bucket does not hold the folder. It has the
+// host of the folder then, so it leads to no new one.
+export const placeAt = (base, bucket) => {
+  const bucketUrl = bucket.replace(/\/$/, '');
+  if (!base.startsWith(`${bucketUrl}/`)) return undefined;
+  try {
+    const names = base.slice(bucketUrl.length + 1).split('/').map((name) => decodeURIComponent(name));
+    return names.length < 2 || names.some((name) => name.includes('/')) ? undefined : { bucketUrl, folder: names.join('/') };
+  } catch {
+    return undefined;
+  }
+};
+
 // Every object of the Thing folder.
 export const listThing = async (store, { bucketUrl, folder }) => {
   const { objects } = await list(store, bucketUrl, folder, folder, false);
@@ -141,7 +155,8 @@ export const listThing = async (store, { bucketUrl, folder }) => {
 
 // One folder of a Thing, for a run of the newest months. path is '' or a year or month folder with a slash at its end.
 // The Thing was listed before its years and months, so a refusal or an empty answer for one of these is not a true one.
-const listPart = async (store, { bucketUrl, folder }, path, oneLevel, ...most) => {
+// mayBeEmpty is for a Thing of which no document was read, so that the folder can be empty.
+const listPart = async (store, { bucketUrl, folder, mayBeEmpty }, path, oneLevel, ...most) => {
   let found;
   try {
     found = await list(store, bucketUrl, folder + path, folder, oneLevel, ...most);
@@ -150,7 +165,7 @@ const listPart = async (store, { bucketUrl, folder }, path, oneLevel, ...most) =
     throw e;
   }
   const folders = [...new Set(found.folders)].filter((name) => name !== path);
-  if (found.objects.length + folders.length === 0) throw new Unread(`the listing has nothing in ${path || 'the Thing'}`);
+  if (found.objects.length + folders.length === 0 && !(mayBeEmpty && path === '')) throw new Unread(`the listing has nothing in ${path || 'the Thing'}`);
   return { files: found.objects.filter((name) => name !== path), folders, cut: found.cut === true };
 };
 

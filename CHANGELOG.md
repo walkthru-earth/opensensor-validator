@@ -2,6 +2,29 @@
 
 What a caller sees. The pinned commit of stac-opensensor is in `spec.json`.
 
+## Unreleased
+
+A new option checks the folder of one Thing that has no Collection yet. **Without the option no report changes.**
+
+### What a caller must change
+
+- **Nothing, when it does not use the option.**
+- **A table of the rules needs a line for `OST-COL-010`** when it names each rule. It is an info and comes only with the option.
+- **A copy of `report.schema.json` needs the new member `thing`** when it is used for a run with the option.
+
+### A Thing with no Collection yet
+
+- **The option `thing`, or `--thing`, takes the folder of one Thing, also when its `collection.json` is missing.** A board sends its
+  Collection only when no other file waits, so a new Thing has none for a while. Before, such a target gave a message and no
+  report. Now its data files and File Items are checked with the same rules, limits and options.
+- **The option `bucket`, or `--bucket`, is the address of the bucket that holds the folder.** On the web the files of such a
+  Thing are found only by a listing, and only a Collection names the bucket. It has to be the first part of the target.
+- **The new rule `OST-COL-010` is an info.** It says that the Collection is not there yet, and that Catalogs that the host could not
+  begin yet are missing too. When the Collection is there, all its rules count as before.
+- **The new member `thing` of the report** says how many data files and File Items were read, are good and are bad, whether at
+  least one of each is good in `has_good`, whether any is bad in `has_fault`, and whether the Collection is `missing`, `pass`, `fail`
+  or `incomplete`. What was not read is never good. See [README.md](README.md#a-thing-with-no-collection-yet).
+
 ## v0.5.0
 
 A Thing can now change between fixed and moving without a fault. This version also refuses some broken Parquet footers and one

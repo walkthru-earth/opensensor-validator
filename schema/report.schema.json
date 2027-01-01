@@ -8,7 +8,17 @@
   "definitions": {
     "count": { "type": "integer", "minimum": 0 },
     "severity": { "enum": ["error", "warning", "info"] },
-    "rule": { "type": "string", "pattern": "^OST-[A-Z]{3}-[0-9]{3}$" }
+    "rule": { "type": "string", "pattern": "^OST-[A-Z]{3}-[0-9]{3}$" },
+    "files": {
+      "type": "object",
+      "required": ["read", "good", "bad"],
+      "additionalProperties": false,
+      "properties": {
+        "read": { "description": "How many were read and could be used, as in counts.", "$ref": "#/definitions/count" },
+        "good": { "description": "How many of these were checked to the end of the mode, with no finding of severity error.", "$ref": "#/definitions/count" },
+        "bad": { "description": "How many have a finding with severity error, also one that could not be used or that has a name out of the layout. A rule OST-LNK does not count, since it speaks of a link in a Catalog. Neither does a failed read.", "$ref": "#/definitions/count" }
+      }
+    }
   },
   "properties": {
     "tool": {
@@ -65,6 +75,19 @@
       }
     },
     "places_left_out": { "description": "How many Things with a stay are not in places.", "$ref": "#/definitions/count" },
+    "thing": {
+      "description": "How the Collection, the data files and the File Items of the one Thing are. Only a run with the option thing has it. It takes its words from the findings and adds no check. Nothing that was not read is good, and a run that stopped before the files were compared with each other has none that is good. What is not good and not bad was not checked in full, and complete is then false, or the mode is json.",
+      "type": "object",
+      "required": ["collection", "data_files", "items", "has_good", "has_fault"],
+      "additionalProperties": false,
+      "properties": {
+        "collection": { "description": "missing when the store has none yet, which is no fault. Else fail when it has a finding with severity error, incomplete when it was not read or not checked in full, and pass.", "enum": ["missing", "pass", "fail", "incomplete"] },
+        "data_files": { "description": "The Parquet files. In json mode none is read, so none is good.", "$ref": "#/definitions/files" },
+        "items": { "description": "The File Items. One is good only when it was compared with its data file too.", "$ref": "#/definitions/files" },
+        "has_good": { "description": "Whether at least one data file and at least one File Item are good.", "type": "boolean" },
+        "has_fault": { "description": "Whether a data file or a File Item is bad. False alone says nothing, since it is false too when nothing was read.", "type": "boolean" }
+      }
+    },
     "result": {
       "description": "fail when a rule with severity error found a fault, else incomplete when complete is false, else pass. The exit codes are 1, 2 and 0.",
       "enum": ["pass", "fail", "incomplete"]
@@ -122,7 +145,7 @@
           "message": { "type": "string" },
           "expected": { "type": ["string", "number", "boolean", "null"] },
           "actual": { "type": ["string", "number", "boolean", "null"] },
-          "listed": { "description": "Only ever false. The anonymous listing of the Thing was read in full, or with maxMonths that of the months that were checked, and it does not have the file that the finding is about. It is no proof that the file is missing. A file can have come after the listing, also one that a listed month Catalog links, since that Catalog can be written again. It is set for OST-CRL-001 on a File Item that a month Catalog links, on the data file of such an Item, on the File Item of a listed data file and on a year or month Catalog that its parent links, unless the link is known to be newer than the listing. It is set too for the OST-CRL-008 that names the first of the linked documents that were not read, which can be such a Catalog, and for the one that says that nothing below such a Catalog was checked, when the Catalog was not read. Without it nothing is known about the listing.", "const": false }
+          "listed": { "description": "Only ever false. The anonymous listing of the Thing was read in full, or with maxMonths that of the months that were checked, and it does not have the file that the finding is about. It is no proof that the file is missing. A file can have come after the listing, also one that a listed month Catalog links, since that Catalog can be written again. It is set for OST-CRL-001 on a File Item that a month Catalog links, on the data file of such an Item, on the File Item of a listed data file and on a year or month Catalog that its parent links, unless the link is known to be newer than the listing. It is set too for the OST-CRL-008 that names the first of the linked documents that were not read, which can be such a Catalog, and for the one that says that nothing below such a Catalog was checked, when the Catalog was not read. With the option thing it is set too for OST-CRL-001 on the Collection. Without it nothing is known about the listing.", "const": false }
         }
       }
     }

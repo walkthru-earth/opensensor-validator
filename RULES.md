@@ -61,6 +61,7 @@ say that the tool could not see everything. On their own they give the result `i
 | OST-COL-007 | error | json | The partition glob of the Collection names another Thing | PROFILE.md, Partitions |
 | OST-COL-008 | error | header | The template link of the Collection is not the template of the newest file | PROFILE.md, Writers |
 | OST-COL-009 | warning | json | The mobility of the Collection is not that of the newest file with a File Item. A board writes the file first and the Collection after it | PROFILE.md, Writers |
+| OST-COL-010 | info | json | The Thing has no Collection yet. A board sends it after all other files. Only a run with --thing says this | PROFILE.md, Writers |
 
 ## Links
 
