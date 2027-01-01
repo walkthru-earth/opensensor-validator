@@ -446,7 +446,8 @@ const slotOf = (stem) => {
 const comingOf = (run, store, pairs, updated) => {
   const { now, names, options, spec: { canonical } } = run;
   const uploadedAt = (stem) => store.uploads.get(`${stem}.json`);
-  const isNewer = ({ item }) => typeof item?.properties?.end_datetime === 'string' && canonical.microsOf(item.properties.end_datetime) > updated;
+  // By the end in the File Item or in the footer, since each check uses one of the two.
+  const isNewer = ({ item, facts }) => facts?.end > updated || (typeof item?.properties?.end_datetime === 'string' && canonical.microsOf(item.properties.end_datetime) > updated);
   const isListed = (stem) => {
     const [, year, month, day, name] = DAY.exec(stem) ?? [];
     // A file that starts after the margin was left out and has its own finding.
@@ -1096,6 +1097,8 @@ const newestMonths = (run, store) => {
         // At once when no more files are read, since the time can end in the next month.
         if (room() === 0) await compare();
       }
+      // The months that were listed since then can have an older upload that the Collection lacks.
+      await files?.compare(latest);
       if (total === 0) report.add('CRL-009', here, run.hasFuture ? ALL_FUTURE : view ? 'the months that were checked have no data file and no File Item' : 'no Catalog of the months that were checked links a File Item, and there is no listing');
       await compare();
       await checkOthers();

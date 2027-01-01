@@ -226,6 +226,29 @@ test('the second file of a window counts by its end, and one with no usable end 
   assert.deepEqual(await at(9 * HOUR, { list: false }), ['COL-003']);
 });
 
+test('a file whose Item has no usable end is newer by its footer', async (t) => {
+  const store = new Copy(t);
+  const { end_datetime: end } = JSON.parse(store.read(`${DAY}/data_0300.json`)).properties;
+  for (const name of ['json', 'parquet']) store.remove(`${FILE}.${name}`);
+  store.json(COLLECTION, (d) => { d.updated = end; });
+  store.key(`${DAY}/data_0300_02`, 'opensensor', (d) => { d.template.sha256 = 'b'.repeat(64); d.thing.mobility = 'moving'; });
+  store.json(`${DAY}/data_0300_02.json`, (d) => { d.properties.end_datetime = 'x'; });
+  const at = async (ms) => newRules(await check(store, { uploaded: () => NOW - ms })).filter((rule) => /^COL|^CRL-008/.test(rule));
+  assert.deepEqual(await at(MINUTE), ['CRL-008']);
+  assert.deepEqual(await at(9 * HOUR), ['COL-008', 'COL-009']);
+});
+
+test('an old upload in an older month counts when the file limit was met before it', async () => {
+  const older = 'year=2026/month=11';
+  const store = new Months([MONTH, older], 2);
+  store.json('collection.json', (d) => { d.updated = JSON.parse(store.read(`${EPAPER}/${older}/day=23/data_0000.json`)).properties.end_datetime; });
+  const now = Date.parse('2026-12-24T09:00:00Z');
+  const uploaded = (path) => now - (path.includes(older) ? 9 * HOUR : MINUTE);
+  for (const options of [{}, { maxFiles: 1 }, { maxMonths: 2 }, { maxFiles: 1, maxMonths: 2 }]) assert.deepEqual(await rulesAt(store, now, { uploaded }, options), ['COL-003'], JSON.stringify(options));
+  // That month was not looked at.
+  assert.deepEqual(await rulesAt(store, now, { uploaded }, { maxFiles: 1, maxMonths: 1 }), ['CRL-008']);
+});
+
 test('the place, the template and the mobility wait for the Collection too', async (t) => {
   const store = new Copy(t);
   const { end_datetime: end } = JSON.parse(store.read(`${DAY}/data_0300_02.json`)).properties;
