@@ -26,8 +26,9 @@ options and the needed Node version are those of v0.5.0.
   it the run finds no file and is `incomplete`. A local folder takes no `bucket`.
 - **The new rule `OST-COL-010` is an info.** It says that the Collection is not there yet. When the host has no Catalog of the year
   yet either, that is part of it and no `OST-LNK-003`. When the Collection is there, all its rules count as before.
-- **The new member `thing` of the report says in one word how the files are.** `files` is `good`, `fault`, `gap` or `none`. What was
-  not read or not checked in full is a `gap` and never `good`. `json` mode reads no data file, so it finds nothing good.
+- **The new member `thing` of the report says in one word how the files are.** `files` is `good`, `fault`, `gap` or `none`. One
+  bad file gives `fault`. Else a file that was not read or not checked in full gives `gap`, and never `good`. `json` mode reads no
+  data file, so it finds nothing good.
 - The member also has `collection`, which is `missing`, `pass`, `fail` or `incomplete`, and it counts how many data files and File
   Items were read, are good and are bad. The files of a Thing are in order when `files` is `good` and `collection` is `missing` or
   `pass`. The text output has one line more with the same words.
