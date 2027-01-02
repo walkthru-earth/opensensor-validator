@@ -303,6 +303,21 @@ test('a large document with very many new fields is not judged, and no fault', a
   }
 });
 
+test('a large File Item with very many new fields is not compared with its file, and no fault', async (t) => {
+  for (const [count, result] of [[40, 'pass'], [200, 'incomplete']]) {
+    const store = new Copy(t);
+    setVersion(store, `${MINOR}.12`);
+    store.json(`${FILE}.json`, (d) => {
+      d.properties.new = { description: 'x'.repeat(300 * 1024) };
+      for (let i = 0; i < count; i += 1) d.properties[`opensensor:new${i}`] = i;
+    });
+    for (const mode of MODES) {
+      const report = await validate(store.root, { mode });
+      assert.deepEqual([errorsOf(report), report.result], [[], result], `${count} ${mode}`);
+    }
+  }
+});
+
 test('a File Item has the version of the footer of its own file', async (t) => {
   for (const [end, item, footer] of [['json', PINNED, MADE], ['parquet', MADE, PINNED]]) {
     const store = new Copy(t);
