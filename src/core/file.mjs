@@ -220,9 +220,14 @@ export const compareItem = ({ report, spec }, itemPath, item, facts) => {
       'opensensor:file_counter': facts.counter,
       'opensensor:sample_interval_s': facts.footer.acquisition.sample_interval_ms / 1000,
       'opensensor:mobility': facts.footer.thing.mobility,
+      // Left out on both sides when nobody knows it.
+      'opensensor:placement': facts.footer.thing.placement,
     };
-    const wrong = Object.keys(want).filter((key) => props[key] !== want[key]);
-    if (wrong.length > 0) add('ITM-008', wrong.map((key) => `${key} is ${show(props[key])}, the footer says ${want[key]}`).join(', '));
+    const said = (value) => (value === undefined ? 'nothing' : show(value));
+    const wrong = Object.keys(want).filter((key) => props[key] !== want[key]).map((key) => `${key} is ${said(props[key])}, the footer says ${said(want[key])}`);
+    const version = spec.versionOf(item);
+    if (version !== undefined && version !== facts.footer.version) wrong.push(`its version is ${version}, the footer says ${show(facts.footer.version)}`);
+    if (wrong.length > 0) add('ITM-008', wrong.join(', '));
   }
   if (facts.located === 0) add('ITM-011', 'no row has a location, so the file may not have a File Item');
   const code = props['grid:code'];
@@ -264,7 +269,8 @@ const RULE_OF = [
   [/^\.assets\.data\.file:size/, 'ITM-003'], [/^\.assets\.data\.file:checksum/, 'ITM-004'],
   [/^\.assets\.data\.table:row_count/, 'ITM-005'], [/^\.properties\.(start|end)_datetime/, 'ITM-006'],
   [/^\.properties\.opensensor:sequence_range/, 'ITM-007'],
-  [/^\.properties\.opensensor:(boot_id|file_counter|sample_interval_s|mobility)/, 'ITM-008'],
+  [/^\.properties\.opensensor:(boot_id|file_counter|sample_interval_s|mobility|placement)/, 'ITM-008'],
+  [/^\.stac_extensions\[\d+\] "[^"]*\/stac-opensensor\/v/, 'ITM-008'],
   [/^\.(geometry|bbox)|^\.properties\.grid:code/, 'ITM-009'], [/^\.assets\.data\.table:columns/, 'ITM-010'],
   [/^\.(id|collection)\b/, 'ITM-002'],
 ];
@@ -351,7 +357,7 @@ export const compareRows = async ({ report, spec, collection }, bytes, rows, fac
     return;
   }
   const groups = new Map();
-  for (const text of spec.canonical.differences(spec.asPinned(item), built.item)) {
+  for (const text of spec.canonical.differences(item, built.item)) {
     if (!facts.sameTemplate && text.startsWith('.assets.data.table:columns')) continue;
     const rule = RULE_OF.find(([pattern]) => pattern.test(text))?.[1] ?? 'ITM-011';
     if (!groups.has(rule)) groups.set(rule, []);

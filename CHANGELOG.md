@@ -5,12 +5,18 @@ What a caller sees. The pinned commit of stac-opensensor is in `spec.json`.
 ## Unreleased
 
 **Files of each v0.2.x of stac-opensensor are checked now, and not only those of v0.2.0.** A patch of the spec only adds to it, so old
-and new files can stand side by side in one Thing.
+and new files can stand side by side in one Thing. The pinned version is v0.2.1, in which a fixed Thing can say whether it is indoors or
+outdoors. This version has two new rules, `OST-COL-011` and `OST-COL-012`.
 
 ### What a caller must change
 
+- **The pinned commit in `spec.json` is a new one**, and `published` names v0.2.1. A caller with its own copy moves it together with
+  this version.
+- **A table of the rules needs a line for `OST-COL-011` and one for `OST-COL-012`** when it names each rule. They are a warning and an
+  info, so neither changes the result.
+- `OST-ITM-008` has a new title and can come for the version and the placement too.
 - **The same store can get another result.** A Collection or a File Item of another v0.2.x gave `OST-COL-001` or `OST-ITM-001`. Now it
-  is checked as one of v0.2.0. Nothing else changes for a store that has only v0.2.0.
+  is checked like one of v0.2.0. Nothing else changes for a store that has only v0.2.0.
 - The sentence for a document of another minor version now says that this tool checks only v0.2.x, and not v0.2.0.
 
 ### Every patch of the minor version
@@ -18,6 +24,15 @@ and new files can stand side by side in one Thing.
 - The `opensensor` key of a data file was already taken with any patch. Now a Collection and a File Item are too, in each mode.
 - A document that names `schema.json` and `profile.json` of two different v0.2.x is still an error, and the text says so.
 - An `opensensor:` field that the pinned version does not know is still an error.
+- A File Item that names another version than the footer of its own file is now `OST-ITM-008`. In one Thing the files can differ.
+
+### Indoors and outdoors
+
+- The field is `thing.placement` in the footer and `opensensor:placement` in the File Item and the Collection, with `indoor` or `outdoor`.
+- Another word, or any word for a Thing that moves or in a document of v0.2.0, is an error under the rules for the schemas.
+- A File Item that differs from its footer is the error `OST-ITM-008`.
+- A Collection that differs from its newest file is the warning `OST-COL-011`.
+- A fixed Thing of v0.2.1 or later with no answer is the info `OST-COL-012`, once for each Thing.
 
 ## v0.7.0
 

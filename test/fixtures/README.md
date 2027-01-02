@@ -1,7 +1,7 @@
 # Fixtures
 
-`store/` is **not** of a board. It is made for the pinned version of stac-opensensor, since no board has written a file of
-that version yet. `npm run fixtures` makes it from `store-v0.1.0/` and changes only these texts.
+`store/` is **not** of a board. It is made for v0.2.0 of stac-opensensor, whatever later v0.2.x is pinned, so that the tests show
+that older files still pass. `npm run fixtures` makes it from `store-v0.1.0/` and changes only these texts.
 
 - The version in the two schema addresses of each Collection and File Item, and in the `opensensor` key of each data file.
 - The address and the SHA-256 of the board template, in the Collection, its README.md and the `opensensor` key. They are those
@@ -9,8 +9,8 @@ that version yet. `npm run fixtures` makes it from `store-v0.1.0/` and changes o
 - The SHA-256 of the data file in its File Item.
 
 Each new text is as long as the old one, so every file has its old size, and the rows, the statistics and all other bytes are
-those of the board. The firmware version in the `opensensor` key is the old one too. A real file of the pinned version will
-name a newer firmware and can differ in more. A test makes the store again and compares each byte. Take real files in
+those of the board. The firmware version in the `opensensor` key is the old one too. A real file of v0.2.0
+can name a newer firmware and can differ in more. A test makes the store again and compares each byte. Take real files in
 its place once a board has written some.
 
 `store-v0.1.0/` is a small part of the public store `https://data.source.coop/walkthru-earth/opensensor-space/dev/`, copied on

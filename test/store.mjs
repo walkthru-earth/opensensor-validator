@@ -8,6 +8,7 @@ import { parquetMetadata } from 'hyparquet';
 import { ByteWriter, parquetWrite } from 'hyparquet-writer';
 import { writeMetadata } from 'hyparquet-writer/src/metadata.js';
 import { pointOf, readRows } from '../src/core/parquet.mjs';
+import { MADE } from '../scripts/fixtures.mjs';
 import { loadSpec } from '../src/node/spec.mjs';
 
 export const FIXTURE = fileURLToPath(new URL('fixtures/store/', import.meta.url));
@@ -110,3 +111,11 @@ export class Copy {
     this.write(`${stem}.json`, JSON.stringify(built.item));
   }
 }
+
+// Writes documents and data files of the fixture as those of another version. A File Item and its data file need the same one.
+export const setVersion = (store, version, paths = store.files()) => {
+  for (const path of paths) {
+    if (path.endsWith('.parquet')) store.key(path.slice(0, -'.parquet'.length), 'opensensor', (d) => { d.version = version; });
+    else if (/collection\.json$|\/data_\w+\.json$/.test(path)) store.json(path, (d) => { d.stac_extensions = d.stac_extensions.map((url) => url.replace(`/stac-opensensor/v${MADE}/`, `/stac-opensensor/v${version}/`)); });
+  }
+};

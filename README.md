@@ -7,7 +7,7 @@ An OpenSensor store holds one folder for each Thing, a sensor device. The folder
 file for each 15 minutes and one STAC File Item beside each file. The rules come from
 [stac-opensensor](https://github.com/walkthru-earth/stac-opensensor), at the commit in [spec.json](spec.json).
 
-It checks one minor version of stac-opensensor, that of `published` in spec.json. For v0.2.0 these are all files of v0.2.x. See
+It checks one minor version of stac-opensensor, that of `published` in spec.json. For v0.2.1 these are all files of v0.2.x. See
 [A store of another version](#a-store-of-another-version).
 
 The idea and the shape follow [rashid](https://github.com/portolan-sdi/rashid), the validator for Portolan catalogs.
@@ -323,23 +323,41 @@ file has the mobility of its own time.
   were left out.
 - A file with no position has no File Item, so it never counts here. A Thing that was fixed and now moves with no fix yet has
   a Collection that says fixed until its first file with a position. One that says moving gives the warning.
-- This follows the text of stac-opensensor at commit `09ce47f9a49774e864fa040602e413642d253dd7`, which is newer than the pinned
-  one. The pinned text still says that a File Item has the mobility of the Collection.
 
 To find only the data of a time when the Thing was fixed, look at each File Item and not at the Collection.
+
+## A Thing that is indoors or outdoors
+
+Since v0.2.1 a fixed Thing can say whether it is indoors or outdoors. The field is `thing.placement` in the footer and
+`opensensor:placement` in the File Item and the Collection, with the word `indoor` or `outdoor`. No field means that nobody knows. The
+owner says it, and no sensor can, so this tool never knows whether the word is true. What counts as outdoors is in
+[PROFILE.md](https://github.com/walkthru-earth/stac-opensensor/blob/main/PROFILE.md#placement) of stac-opensensor.
+
+- Any other word is an error, and so is any word in a document that says `moving` or that is of v0.2.0. The rules are `OST-COL-001`,
+  `OST-ITM-001` and `OST-PQT-008`.
+- A File Item says the same as the footer of its own file. If not, `OST-ITM-008` is an error, also when only one of the two says
+  something. The `json` mode reads no footer, so it cannot see this.
+- The Collection says the same as the newest file that has a File Item. If not, `OST-COL-011` is a warning, as for the mobility above
+  and with the same exceptions. An older file that differs is no fault.
+- A fixed Thing with no answer gives the info `OST-COL-012`, once for each Thing. It comes only when the Collection is of v0.2.1 or
+  later. When the newest file has an answer that the Collection lacks, only the warning comes.
+- A new answer in the same cell is no move, so it starts no new stay in `places`.
+
+To use only outdoor data, look at each File Item and not at the Collection. A file without the field is not known to be outdoors.
 
 ## A store of another version
 
 A board never changes a file that is finished, so a store can hold files of more than one version of stac-opensensor. This tool
 has the rules of one version only, the pinned one, and there is no option for another.
 
-**Another patch of the same minor version is no fault.** With v0.2.0 pinned, files of v0.2.1 and v0.2.12 are checked by the rules of
-v0.2.0, beside older ones in the same Thing.
+**Another patch of the same minor version is no fault.** With v0.2.1 pinned, files of v0.2.0 and v0.2.12 are checked too, beside
+each other in the same Thing. The schemas and the code of the pinned commit take each v0.2.x.
 
 - An `opensensor:` field that only a newer patch has is still an error, since the pinned rules do not know it. So this tool has to
   move to a new patch before the boards do.
 - A Collection or a File Item has to name `schema.json` and `profile.json` of one version. If not, that is an error.
-- The patch of a File Item is not compared with that of its data file.
+- A File Item names the version in the footer of its own file. If not, `OST-ITM-008` is an error.
+- The version of the Collection is not compared with that of its newest file, which PROFILE.md asks for too.
 - The report does not say which patch a file has.
 
 **A document of another minor version is an error.**
@@ -414,8 +432,8 @@ With `--max-months` the tool goes from the newest month back.
 - A folder that is not a year or a month can hold a data file too. After the data files it looks into 10 of these, at one
   page of the listing each. What is beyond that gives `OST-CRL-008`.
 - With a listing it reads the Collection again when a second month was listed before the files are compared with it, since
-  a board can upload in between. That costs one request. Only the extent, the template and the mobility are compared with that
-  newer Collection. `OST-COL-008` and `OST-COL-009` come only when neither of the two fits the newest file.
+  a board can upload in between. That costs one request. Only the extent, the template, the mobility and the placement are compared
+  with that newer Collection. `OST-COL-008`, `OST-COL-009` and `OST-COL-011` come only when neither of the two fits the newest file.
 - In a local folder it still looks at every name, but reads and reports only what belongs to these months.
 
 ## Safety
@@ -465,7 +483,7 @@ To have such a file read, write it with LZ4_RAW or no compression, and with data
 
 ## What a pass does not prove
 
-- That a value is true. The tool does not know the air, only the file.
+- That a value is true. The tool does not know the air, only the file. It does not know whether a Thing is indoors either.
 - That the data comes from the named Thing. Nothing in a store is signed.
 - That no file is missing. A gap in the file counter gives an info, and a file that was never uploaded leaves no trace
   after the last one.

@@ -637,34 +637,43 @@ const checkSeries = (run, store, pairs, again) => {
   else report.add('COL-008', store.label('collection.json'), `the newest file is ${newest.facts.path}`, { expected: want, actual: now });
 };
 
-// The mobility of the Collection against the newest file with a File Item, the latest file of PROFILE.md. A Thing can change
-// from fixed to moving and back, and its finished files stay as they are, so only that one counts. A file with no located row
-// has no Item and never counts, also when a Thing that moves and has no fix yet writes only such files. This is a warning,
-// since a board writes the file first and the Collection after it. So what cannot be judged here is left out and does not make
-// the run incomplete. again is as above.
+// The mobility and the placement of the Collection against the newest file with a File Item, the latest file of PROFILE.md. Both
+// can change, and the finished files stay as they are, so only that one counts. A file with no located row has no Item and
+// never counts, also when a Thing that moves and has no fix yet writes only such files. These are warnings, since a board
+// writes the file first and the Collection after it. So what cannot be judged here is left out and does not make the run
+// incomplete. again is as above.
 const mobilityOf = (value) => (['fixed', 'moving'].includes(value) ? value : undefined);
-const checkMobility = (run, store, pairs, again) => {
+// null is a document that says nothing, which is no fault. undefined is a word that cannot be used and has its own finding.
+const placementOf = (value) => (value === undefined ? null : ['indoor', 'outdoor'].includes(value) ? value : undefined);
+const WORDS = [
+  { rule: 'COL-009', key: 'mobility', of: mobilityOf },
+  { rule: 'COL-011', key: 'placement', of: placementOf },
+];
+const checkWords = (run, store, pairs, again) => {
   const { report, spec, collection, hasFuture, isComing } = run;
   const { microsOf, latestFile } = spec.canonical;
-  const [before, now] = [collection, again].map((doc) => mobilityOf(doc?.['opensensor:mobility']));
-  // A file that was left out is newer, and the Collection can be right for that one.
-  if (before === undefined || now === undefined || hasFuture) return;
+  const label = store.label('collection.json');
   const files = pairs.filter(({ hasItem }) => hasItem).map(({ stem, item, facts }) => {
     const props = item?.properties;
     // The footer says it, and the File Item when there is no footer to use.
-    const mobility = mobilityOf(facts?.footer?.thing.mobility ?? props?.['opensensor:mobility']);
+    const [mobility, placement] = WORDS.map(({ key, of }) => of(facts?.footer ? facts.footer.thing[key] : props?.[`opensensor:${key}`]));
     const end = facts?.end ?? (typeof props?.end_datetime === 'string' ? microsOf(props.end_datetime) : NaN);
-    return { name: stem.slice(stem.lastIndexOf('/') + 1), window: slotOf(stem), end, stem, mobility, isKnown: item !== undefined && mobility !== undefined && !Number.isNaN(end) };
+    return { name: stem.slice(stem.lastIndexOf('/') + 1), window: slotOf(stem), end, stem, mobility, placement, isKnown: item !== undefined && mobility !== undefined && !Number.isNaN(end) };
   });
   // The board can still be about to write the Collection, or has written it with the word of a file that comes next.
   if (files.some(({ stem, end }) => isComing(stem, end))) return;
   const known = files.filter((file) => file.isKnown);
-  if (known.length === 0) return;
-  const newest = latestFile(known);
-  if ([before, now].includes(newest.mobility)) return;
-  // Without a newer file nothing is known about the Collection.
-  if (files.some((file) => !file.isKnown && file.window >= newest.window)) return;
-  report.add('COL-009', store.label('collection.json'), `the newest file with a File Item is ${store.label(`${newest.stem}.parquet`)}`, { expected: newest.mobility, actual: now });
+  const last = known.length > 0 ? latestFile(known) : undefined;
+  // Without a newer file nothing is known about the Collection. It can also be right for one that was left out.
+  const newest = last === undefined || hasFuture || files.some((file) => !file.isKnown && file.window >= last.window) ? undefined : last;
+  for (const { rule, key, of } of WORDS) {
+    const [before, now] = [collection, again].map((doc) => of(doc[`opensensor:${key}`]));
+    if (newest?.[key] === undefined || before === undefined || now === undefined || [before, now].includes(newest[key])) continue;
+    report.add(rule, label, `the newest file with a File Item is ${store.label(`${newest.stem}.parquet`)}`, { expected: newest[key], actual: now });
+  }
+  // No answer is no fault, since only the owner knows it. When the newest file has one, the warning above says so.
+  const isSilent = mobilityOf(again['opensensor:mobility']) === 'fixed' && placementOf(again['opensensor:placement']) === null;
+  if (isSilent && !newest?.placement && spec.canHavePlacement(again)) report.add('COL-012', label, 'it says neither indoor nor outdoor, and only the owner knows it');
 };
 
 // The files that were read against the Collection and against each other.
@@ -675,7 +684,7 @@ const checkPairs = async (given, store, pairs, listed, latest = given.collection
   const run = { ...given, isComing: comingOf(given, store, pairs, updated) };
   if (run.collection) await attempt(run, store.label('collection.json'), undefined, () => checkExtent({ ...run, collection: latest }, store, pairs, listed));
   await attempt(run, store.label(''), undefined, () => checkSeries(run, store, pairs, latest));
-  await attempt(run, store.label('collection.json'), undefined, () => checkMobility(run, store, pairs, latest));
+  if (run.collection && latest) await attempt(run, store.label('collection.json'), undefined, () => checkWords(run, store, pairs, latest));
 };
 
 // Checks the linked documents that the listing does not have. gone has each one as { path, kind, message, isNew, isLater,
@@ -765,7 +774,7 @@ const checkLateLinks = async (run, store, pairs, linked, opened, files) => {
 };
 
 // What the rules that a newer Collection can settle speak of.
-const OF_COLLECTION = { 'COL-003': 'extent', 'COL-004': 'extent', 'COL-005': 'extent', 'COL-008': 'template', 'COL-009': 'mobility' };
+const OF_COLLECTION = { 'COL-003': 'extent', 'COL-004': 'extent', 'COL-005': 'extent', 'COL-008': 'template', 'COL-009': 'mobility', 'COL-011': 'placement' };
 
 // Compares the files as checkPairs does and keeps the findings until tell, since a late Item can change them. When the
 // last read of the Collection failed, a fault that it could explain is no fault. It is named and the run is not complete.

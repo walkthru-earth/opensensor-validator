@@ -30,13 +30,14 @@ A command and a library that check an OpenSensor store. Read [README.md](README.
 | `test/gap.test.mjs` | A File Item that is newer than the Collection, on its way or a fault |
 | `test/upload.test.mjs` | The upload times of a listing and of an answer, for a board that sends old files and one that stopped |
 | `test/mobility.test.mjs` | A Thing that changes between fixed and moving, and a file whose footer and File Item differ |
+| `test/placement.test.mjs` | Whether a fixed Thing is indoors or outdoors, with files of v0.2.0 and v0.2.1 side by side |
 | `test/listed.test.mjs` | The field `listed` of a finding, with stores that answer 403 for a missing object |
 | `test/places.test.mjs` | The member `places`, on a Thing that moves and comes back and on Items that name no usable cell |
 | `test/thing.test.mjs` | The options `thing` and `bucket`, a Thing with no Collection yet, and the member `thing` of the report |
 | `test/months.test.mjs`, `test/months.mjs` | The option `maxMonths` and the limit of the findings, on a Thing of many months in memory |
 | `test/listing.test.mjs` | The memory of a long listing, and links that are newer than the listing |
 | `test/version.test.mjs` | Stores of another version of stac-opensensor than the pinned one, where another patch is no fault, and the bytes of the made fixture |
-| `scripts/fixtures.mjs` | `npm run fixtures` makes `test/fixtures/store/` for the pinned version from `store-v0.1.0/` |
+| `scripts/fixtures.mjs` | `npm run fixtures` makes `test/fixtures/store/` from `store-v0.1.0/`, for the version `MADE` in it, which is v0.2.0 |
 | `test/fixtures/` | Four real files of two boards at v0.1.0, the store that is made from them, and the reports of v0.1.0 of this tool. See its README.md |
 
 ## Rules
@@ -68,7 +69,9 @@ A command and a library that check an OpenSensor store. Read [README.md](README.
 - A caller can change a severity but never switch a rule off, and the report always names the change.
 - The tool never writes to a store.
 - The spec moves with `npm run vendor -- --commit <40 hex>`, then `npm run fixtures`. For a new version set `published` in
-  `spec.json` between the two. Each patch of the pinned minor version is checked as the pinned one, so there is never a second set of schemas. opensensor-registry pins the same commit in its own
+  `spec.json` between the two. The pinned schemas take each patch of their minor version, so there is never a second set of schemas.
+  The fixture stays at v0.2.0 when a later patch is pinned, so the whole suite shows that older files pass. It moves with a new
+  minor version, through `MADE` in `scripts/fixtures.mjs`. opensensor-registry pins the same commit in its own
   `spec.json`, so move both together. Never use the schemas published on github.io for the profile.
 - Dependencies have exact versions and a lock file. Few is better than many.
 - Update README.md, RULES.md and this file in the same change.

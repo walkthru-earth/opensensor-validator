@@ -44,6 +44,8 @@ const table = [
   ['COL-008', 'error', 'header', 'The template link of the Collection is not the template of the newest file', `${P}, Writers`],
   ['COL-009', 'warning', 'json', 'The mobility of the Collection is not that of the newest file with a File Item. A board writes the file first and the Collection after it', `${P}, Writers`],
   ['COL-010', 'info', 'json', 'The Thing has no Collection yet. A board sends it after all other files. Only a run with --thing says this', `${P}, Writers`],
+  ['COL-011', 'warning', 'json', 'The Collection does not say indoor or outdoor as its newest file with a File Item does. A board writes the file first and the Collection after it', `${P}, Placement`],
+  ['COL-012', 'info', 'json', 'A fixed Thing does not say whether it is indoors or outdoors', `${P}, Placement`],
 
   ['LNK-001', 'error', 'json', 'A link names a document that is not in the store', `${P}, Portolan`],
   ['LNK-002', 'error', 'json', 'A File Item is not linked by its month Catalog', `${P}, Portolan`, true],
@@ -71,7 +73,7 @@ const table = [
   ['ITM-005', 'error', 'header', 'table:row_count is not the row count of the data file', `${P}, File Item`],
   ['ITM-006', 'error', 'header', 'start_datetime or end_datetime is not the first or last time of the data file', `${P}, File Item`],
   ['ITM-007', 'error', 'header', 'opensensor:sequence_range is not that of the data file', `${P}, Boot, rows and counter`],
-  ['ITM-008', 'error', 'header', 'The boot id, counter, interval or mobility is not that of the file footer', `${P}, Canonical form`],
+  ['ITM-008', 'error', 'header', 'The version, boot id, counter, interval, mobility or placement is not that of the file footer', `${P}, Canonical form`],
   ['ITM-009', 'error', 'header', 'The cell or the geometry is not that of the data file', `${P}, File Item`],
   ['ITM-010', 'error', 'header', 'The column statistics are not those of the data file. The mean needs deep mode', `${P}, Canonical form`],
   ['ITM-011', 'error', 'deep', 'The File Item differs in another way from the one the profile builds from the file', `${P}, Canonical form`],

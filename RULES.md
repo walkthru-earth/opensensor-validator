@@ -63,6 +63,8 @@ say that the tool could not see everything. On their own they give the result `i
 | OST-COL-008 | error | header | The template link of the Collection is not the template of the newest file | PROFILE.md, Writers |
 | OST-COL-009 | warning | json | The mobility of the Collection is not that of the newest file with a File Item. A board writes the file first and the Collection after it | PROFILE.md, Writers |
 | OST-COL-010 | info | json | The Thing has no Collection yet. A board sends it after all other files. Only a run with --thing says this | PROFILE.md, Writers |
+| OST-COL-011 | warning | json | The Collection does not say indoor or outdoor as its newest file with a File Item does. A board writes the file first and the Collection after it | PROFILE.md, Placement |
+| OST-COL-012 | info | json | A fixed Thing does not say whether it is indoors or outdoors | PROFILE.md, Placement |
 
 ## Links
 
@@ -110,7 +112,7 @@ say that the tool could not see everything. On their own they give the result `i
 | OST-ITM-005 | error | header | table:row_count is not the row count of the data file | PROFILE.md, File Item |
 | OST-ITM-006 | error | header | start_datetime or end_datetime is not the first or last time of the data file | PROFILE.md, File Item |
 | OST-ITM-007 | error | header | opensensor:sequence_range is not that of the data file | PROFILE.md, Boot, rows and counter |
-| OST-ITM-008 | error | header | The boot id, counter, interval or mobility is not that of the file footer | PROFILE.md, Canonical form |
+| OST-ITM-008 | error | header | The version, boot id, counter, interval, mobility or placement is not that of the file footer | PROFILE.md, Canonical form |
 | OST-ITM-009 | error | header | The cell or the geometry is not that of the data file | PROFILE.md, File Item |
 | OST-ITM-010 | error | header | The column statistics are not those of the data file. The mean needs deep mode | PROFILE.md, Canonical form |
 | OST-ITM-011 | error | deep | The File Item differs in another way from the one the profile builds from the file | PROFILE.md, Canonical form |

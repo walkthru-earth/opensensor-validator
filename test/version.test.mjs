@@ -1,10 +1,10 @@
-// Stores of another version of stac-opensensor than the pinned one, and how the fixture of the pinned version was made.
+// Stores of another version of stac-opensensor than the pinned one, and how the fixture was made.
 import assert from 'node:assert/strict';
 import { cpSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { MODES, validate } from '../src/index.mjs';
-import { OLD_STORE, STORE, filesOf, madeStore } from '../scripts/fixtures.mjs';
-import { CORES3, Copy, EPAPER, FILE, MONTH, spec } from './store.mjs';
+import { MADE, OLD_STORE, STORE, filesOf, madeStore } from '../scripts/fixtures.mjs';
+import { CORES3, Copy, EPAPER, FILE, MONTH, setVersion, spec } from './store.mjs';
 
 const OLD = 'https://walkthru-earth.github.io/stac-opensensor/v0.1.0/';
 // The number comes from the pin, so that a new one needs no change here.
@@ -20,7 +20,7 @@ const old = (t) => {
 const errorsOf = (report) => report.findings.filter((f) => f.severity === 'error').map(({ rule, path, message }) => [rule, path, message]);
 const named = (report, rule) => report.findings.filter((f) => f.rule === rule).map((f) => f.message);
 
-test('the fixture of the pinned version is the one that npm run fixtures makes', () => {
+test('the fixture is the one that npm run fixtures makes', () => {
   const [made, there] = [madeStore(), filesOf(STORE)];
   assert.deepEqual([...there.keys()], [...made.keys()]);
   for (const [name, bytes] of made) assert.ok(bytes.equals(there.get(name)), `${name} is old, run npm run fixtures`);
@@ -49,18 +49,12 @@ test('an older file beside newer ones is the only one that fails', async (t) => 
   assert.deepEqual(errorsOf(report).sort(), [['OST-ITM-001', `${FILE}.json`, SENTENCE], ['OST-PQT-008', `${FILE}.parquet`, SENTENCE]]);
 });
 
-// Other patches than the pinned one, an older or a newer one and one that no spec has yet.
-const PATCHES = ['0', '1', '12'].map((patch) => `${MINOR}.${patch}`).filter((version) => version !== PINNED);
-// Writes documents and data files as those of another version. A File Item and its data file keep the same one.
-const setVersion = (store, version, paths = store.files()) => {
-  for (const path of paths) {
-    if (path.endsWith('.parquet')) store.key(path.slice(0, -'.parquet'.length), 'opensensor', (d) => { d.version = version; });
-    else if (/collection\.json$|\/data_\w+\.json$/.test(path)) store.json(path, (d) => { d.stac_extensions = d.stac_extensions.map((url) => url.replace(`/stac-opensensor/v${PINNED}/`, `/stac-opensensor/v${version}/`)); });
-  }
-};
-const plain = ({ summary, result, complete, counts }) => ({ summary, result, complete, counts });
+// Other patches than that of the fixture, the pinned one and one that no spec has yet.
+const PATCHES = [PINNED, `${MINOR}.12`];
+// Only a later patch has the info that a Thing does not say whether it is indoors.
+const plain = ({ summary: { info, by_rule: { 'OST-COL-012': silent = 0, ...rules }, ...summary }, result, complete, counts }) => ({ ...summary, info: info - silent, rules, result, complete, counts });
 
-test('a store of any patch of the pinned version gets the same report', async (t) => {
+test('a store of any patch of the pinned minor version gets the same report', async (t) => {
   const want = new Map(await Promise.all(MODES.map(async (mode) => [mode, plain(await validate(new Copy(t).root, { mode }))])));
   for (const version of PATCHES) {
     const store = new Copy(t);
@@ -86,7 +80,7 @@ test('files of different patches stand side by side in one Thing', async (t) => 
 
 test('another patch hides no fault', async (t) => {
   for (const version of PATCHES) {
-    const reports = [PINNED, version].map(async (one) => {
+    const reports = [MADE, version].map(async (one) => {
       const store = new Copy(t);
       store.json(collection, (d) => { d['opensensor:primary'] = 'nothing'; });
       store.json(`${FILE}.json`, (d) => { delete d.properties['opensensor:boot_id']; });
@@ -100,15 +94,24 @@ test('another patch hides no fault', async (t) => {
   }
 });
 
-test('a name of an extension counts the same beside another patch', async (t) => {
-  const extra = `${OLD}schema.json`;
+test('a document names both schemas of one version, and no other one', async (t) => {
   for (const version of PATCHES) {
-    const store = new Copy(t);
-    setVersion(store, version);
-    store.json(collection, (d) => { d.stac_extensions.push(extra, `https://walkthru-earth.github.io/stac-opensensor/v${PINNED}/schema.json`); });
-    const report = await validate(store.root);
-    assert.deepEqual([errorsOf(report), named(report, 'OST-DOC-003')], [[], [extra]]);
-    // A name that is there twice is a fault.
+    for (const name of ['profile', 'schema']) {
+      // One of the two is of another patch.
+      const two = new Copy(t);
+      for (const path of [collection, `${FILE}.json`]) two.json(path, (d) => { d.stac_extensions = d.stac_extensions.map((url) => url.replace(`v${MADE}/${name}.json`, `v${version}/${name}.json`)); });
+      const errors = errorsOf(await validate(two.root)).sort();
+      assert.deepEqual(errors.map(([rule, path]) => [rule, path]), [['OST-COL-001', collection], ['OST-ITM-001', `${FILE}.json`]]);
+      for (const [, , message] of errors) assert.match(message, /names two versions of the OpenSensor schemas/);
+      // One of the two alone is a fault too.
+      const few = new Copy(t);
+      setVersion(few, version, [collection]);
+      few.json(collection, (d) => { d.stac_extensions = d.stac_extensions.filter((url) => !url.endsWith(`v${version}/${name}.json`)); });
+      const [[rule, path, text], ...more] = errorsOf(await validate(few.root));
+      assert.deepEqual([rule, path, more], ['OST-COL-001', collection, []]);
+      assert.ok(text.includes('must match pattern') && text.includes(`/${name}\\.json$`), text);
+    }
+    // An extension that is there twice.
     for (const of of [/table/, /profile/]) {
       const twice = new Copy(t);
       setVersion(twice, version);
@@ -120,21 +123,13 @@ test('a name of an extension counts the same beside another patch', async (t) =>
   }
 });
 
-test('a document names both schemas of one version', async (t) => {
-  for (const version of PATCHES) {
-    for (const [name, other] of [['profile', 'schema'], ['schema', 'profile']]) {
-      const store = new Copy(t);
-      for (const path of [collection, `${FILE}.json`]) store.json(path, (d) => { d.stac_extensions = d.stac_extensions.map((url) => url.replace(`v${PINNED}/${name}.json`, `v${version}/${name}.json`)); });
-      const of = { [name]: version, [other]: PINNED };
-      const message = `it names profile.json of v${of.profile} and schema.json of v${of.schema}, and a document has both of one version`;
-      assert.deepEqual(errorsOf(await validate(store.root)).sort(), [['OST-COL-001', collection, message], ['OST-ITM-001', `${FILE}.json`, message]]);
-      // One of the two alone is a fault too, as for the pinned version.
-      const few = new Copy(t);
-      setVersion(few, version, [collection]);
-      few.json(collection, (d) => { d.stac_extensions = d.stac_extensions.filter((url) => !url.endsWith(`v${version}/${name}.json`)); });
-      const [[rule, path, text], ...more] = errorsOf(await validate(few.root));
-      assert.deepEqual([rule, path, more], ['OST-COL-001', collection, []]);
-      assert.match(text, /stac_extensions must contain at least 1 valid item/);
+test('a File Item has the version of the footer of its own file', async (t) => {
+  for (const [end, item, footer] of [['json', PINNED, MADE], ['parquet', MADE, PINNED]]) {
+    const store = new Copy(t);
+    setVersion(store, PINNED, [`${FILE}.${end}`]);
+    assert.deepEqual(errorsOf(await validate(store.root, { mode: 'json' })), []);
+    for (const mode of ['header', 'deep']) {
+      assert.deepEqual(errorsOf(await validate(store.root, { mode })), [['OST-ITM-008', `${FILE}.json`, `its version is ${item}, the footer says ${footer}`]], `${end} ${mode}`);
     }
   }
 });
@@ -147,20 +142,27 @@ test('another minor and a text that is no version are no patch of the pinned ver
     const text = SENTENCE.replace('v0.1.0', `v${version}`);
     assert.deepEqual(errorsOf(await validate(store.root)).sort(), [['OST-COL-001', collection, text], ['OST-ITM-001', `${FILE}.json`, text], ['OST-PQT-008', `${FILE}.parquet`, text]]);
   }
-  for (const version of [`${MINOR}.01`, `${MINOR}.1-rc1`, `${MINOR}.123456`, `${MINOR}.`, MINOR]) {
+  for (const version of [`${MINOR}.1-rc1`, `${MINOR}.`, MINOR]) {
     const store = new Copy(t);
     setVersion(store, version, [collection]);
     const report = await validate(store.root);
     assert.deepEqual(errorsOf(report).map(([rule]) => rule), ['OST-COL-001'], version);
     assert.equal(named(report, 'OST-DOC-003').length, 1, version);
   }
+  // The pattern of the spec takes these two, and no release has such a name. So the run says that nobody knows the schemas.
+  for (const version of [`${MINOR}.01`, `${MINOR}.123456`]) {
+    const store = new Copy(t);
+    setVersion(store, version, [collection]);
+    const report = await validate(store.root);
+    assert.deepEqual([errorsOf(report), named(report, 'OST-DOC-003').length], [[], 1], version);
+  }
 });
 
-test('an older File Item beside a newer data file still differs from the one that the spec builds', async (t) => {
+test('an older File Item beside a newer data file is not of the version of its footer', async (t) => {
   const store = new Copy(t);
   setVersion(store, '0.1.0', [`${FILE}.json`]);
   const errors = errorsOf(await validate(store.root, { mode: 'deep' }));
-  assert.deepEqual(errors.map(([rule, path]) => [rule, path]), [['OST-ITM-001', `${FILE}.json`], ['OST-ITM-011', `${FILE}.json`]]);
+  assert.deepEqual(errors.map(([rule, path]) => [rule, path]), [['OST-ITM-001', `${FILE}.json`], ['OST-ITM-008', `${FILE}.json`]]);
   assert.equal(errors[0][2], SENTENCE);
 });
 
@@ -180,16 +182,17 @@ test('the other faults of an older document are still named', async (t) => {
 
 test('a document that names one schema of each version is not one of the pinned version', async (t) => {
   const store = new Copy(t);
-  store.json(collection, (d) => { d.stac_extensions = d.stac_extensions.map((url) => url.replace(`v${PINNED}/schema.json`, 'v0.1.0/schema.json')); });
+  store.json(collection, (d) => { d.stac_extensions = d.stac_extensions.map((url) => url.replace(`v${MADE}/schema.json`, 'v0.1.0/schema.json')); });
   assert.deepEqual(errorsOf(await validate(store.root)), [['OST-COL-001', collection, SENTENCE]]);
 });
 
-test('an older schema beside both of the pinned version is an extension that nobody checks', async (t) => {
+test('an older schema beside both of the minor version is one version too many', async (t) => {
   const store = new Copy(t);
   for (const path of [collection, `${MONTH}/catalog.json`]) store.json(path, (d) => { d.stac_extensions.push(`${OLD}schema.json`); });
-  // A Catalog names no schema of the profile, so an older one there is unknown too.
+  // A Catalog names no schema of the profile, so an older one there is only an extension that nobody checks.
   const report = await validate(store.root);
-  assert.deepEqual([errorsOf(report), named(report, 'OST-DOC-003')], [[], [`${OLD}schema.json`, `${OLD}schema.json`]]);
+  assert.deepEqual(errorsOf(report), [['OST-COL-001', collection, 'stac_extensions names two versions of the OpenSensor schemas, 0.2.0 and 0.1.0']]);
+  assert.deepEqual(named(report, 'OST-DOC-003'), [`${OLD}schema.json`, `${OLD}schema.json`]);
 });
 
 test('text that is no version of the spec keeps the message of the schema', () => {
