@@ -148,7 +148,7 @@ test('a Collection with another answer than its newest file is a warning', async
     for (const mode of MODES) {
       for (const options of [{}, { maxFiles: 1 }, { maxMonths: 1 }]) {
         const report = await check(store, { mode, ...options });
-        assert.deepEqual(newRules(report).filter((rule) => rule !== 'CRL-003'), ['COL-011'], `${words} ${last} ${mode}`);
+        assert.deepEqual(newRules(report).filter((rule) => rule !== 'CRL-003'), (words[2] === OLD) === (last === OLD) ? ['COL-011'] : ['COL-011', 'COL-013'], `${words} ${last} ${mode}`);
         const [{ severity, path, message, expected, actual }] = one(report, 'COL-011');
         const plain = (word) => (word === OLD ? null : word ?? null);
         assert.deepEqual([severity, path, expected, actual, report.result], ['warning', 'collection.json', plain(words[2]), plain(last), 'pass']);

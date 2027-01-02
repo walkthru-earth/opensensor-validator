@@ -70,7 +70,8 @@ A command and a library that check an OpenSensor store. Read [README.md](README.
 - The tool never writes to a store.
 - The spec moves with `npm run vendor -- --commit <40 hex>`, then `npm run fixtures`. For a new version set `published` in
   `spec.json` between the two. The pinned schemas take each patch of their minor version, so there is never a second set of schemas.
-  The fixture stays at v0.2.0 when a later patch is pinned, so the whole suite shows that older files pass. It moves with a new
+  The fixture stays at v0.2.0 when a later patch is pinned, so the whole suite shows that older files pass.
+  `known` in `src/core/spec.mjs` takes the fields out of a document of a later patch that the pinned schemas do not know. It moves with a new
   minor version, through `MADE` in `scripts/fixtures.mjs`. opensensor-registry pins the same commit in its own
   `spec.json`, so move both together. Never use the schemas published on github.io for the profile.
 - Dependencies have exact versions and a lock file. Few is better than many.

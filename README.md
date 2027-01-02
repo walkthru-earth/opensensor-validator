@@ -353,12 +353,15 @@ has the rules of one version only, the pinned one, and there is no option for an
 **Another patch of the same minor version is no fault.** With v0.2.1 pinned, files of v0.2.0 and v0.2.12 are checked too, beside
 each other in the same Thing. The schemas and the code of the pinned commit take each v0.2.x.
 
-- An `opensensor:` field that only a newer patch has is still an error, since the pinned rules do not know it. So this tool has to
-  move to a new patch before the boards do.
+- **A later patch than the pinned one is an info.** `OST-DOC-004` comes once for each Thing and version. A field that the pinned
+  version does not know is no error in such a document, and it is not checked. All other fields are checked as before.
+- In a document of the pinned version or an older patch a field that is not known is still an error.
+- A document above 256 KiB or 10,000 values that has very many new fields is not judged. That gives `incomplete`.
 - A Collection or a File Item has to name `schema.json` and `profile.json` of one version. If not, that is an error.
 - A File Item names the version in the footer of its own file. If not, `OST-ITM-008` is an error.
-- The version of the Collection is not compared with that of its newest file, which PROFILE.md asks for too.
-- The report does not say which patch a file has.
+- The Collection names the version of the newest file that has a File Item. If not, `OST-COL-013` is a warning, since a board with new
+  firmware sends a file first and the Collection after it. It has the same exceptions as the one for the mobility above.
+- The report does not say which patch each file has.
 
 **A document of another minor version is an error.**
 
@@ -432,8 +435,8 @@ With `--max-months` the tool goes from the newest month back.
 - A folder that is not a year or a month can hold a data file too. After the data files it looks into 10 of these, at one
   page of the listing each. What is beyond that gives `OST-CRL-008`.
 - With a listing it reads the Collection again when a second month was listed before the files are compared with it, since
-  a board can upload in between. That costs one request. Only the extent, the template, the mobility and the placement are compared
-  with that newer Collection. `OST-COL-008`, `OST-COL-009` and `OST-COL-011` come only when neither of the two fits the newest file.
+  a board can upload in between. That costs one request. Only the extent, the template, the mobility, the placement and the version are
+  compared with that newer Collection. `OST-COL-008`, `OST-COL-009`, `OST-COL-011` and `OST-COL-013` come only when neither of the two fits the newest file.
 - In a local folder it still looks at every name, but reads and reports only what belongs to these months.
 
 ## Safety

@@ -42,6 +42,9 @@ export const isLarge = (doc, bytes) => {
 };
 
 const MAX_YEARS = 9999;
+// A document of a later patch can have fields that the pinned schemas do not know. In a large one each costs a check of the
+// whole document, so there is a limit.
+const MAX_ROUNDS = 100;
 const yearOf = (text) => (typeof text === 'string' ? Number(text.slice(0, 4)) : NaN);
 
 // The schemas and the code of the spec take each patch of their minor version. A document of another minor version breaks the
@@ -65,6 +68,8 @@ const makeVersions = (published) => {
   return {
     isOwn: (one) => partsOf(one)?.minor === minor,
     isOfMinor: (text) => text !== undefined && minorOf(text) === minor,
+    // Whether a version is a later patch of the minor version than the pinned one.
+    isLater: (text) => typeof text === 'string' && minorOf(text) === minor && Number(text.split('.')[2]) > Number(version.split('.')[2]),
     // The one version that a document names, or undefined when it names none or two.
     versionOf: (doc) => {
       const all = new Set(namedBy(doc).map(partsOf).filter((one) => one !== undefined).map(({ full }) => full));
@@ -86,6 +91,19 @@ const makeVersions = (published) => {
       return own === undefined || own === minor ? same(doc) : found(doc.version, { ...doc, version });
     },
   };
+};
+// The keys that a closed object of a schema refuses, as the path of the object and one set for each place in the schema. An
+// object can have one of several forms there, and a key that only one of them refuses is known in another.
+const refusedBy = (errors) => {
+  const found = new Map();
+  for (const { keyword, instancePath, schemaPath, params } of errors) {
+    if (keyword !== 'additionalProperties') continue;
+    if (!found.has(instancePath)) found.set(instancePath, new Map());
+    const places = found.get(instancePath);
+    if (!places.has(schemaPath)) places.set(schemaPath, new Set());
+    places.get(schemaPath).add(params.additionalProperty);
+  }
+  return [...found].map(([path, places]) => ({ path, places: [...places.values()] }));
 };
 // The version of the spec that came before the placement.
 const NO_PLACEMENT = '0.2.0';
@@ -132,6 +150,29 @@ export const makeSpec = ({ pin, checks, canonical, portolan, schemas, profile: p
       return [`the profile check stopped on this document, ${e.message}`];
     }
   };
+  // A document of a later patch without the fields that the pinned schemas do not know, since a reader has to ignore them. The
+  // schemas themselves say which ones these are. Any other document stays as it is.
+  const known = (given, large) => {
+    if (!versions.isLater(versions.versionOf(given))) return given;
+    const doc = structuredClone(given);
+    for (let round = 0; round < MAX_ROUNDS; round += 1) {
+      const refused = ['profile.json', 'schema.json'].flatMap((name) => {
+        const validate = (large ? quick() : full).getSchema(`${pin.published}${name}`);
+        return validate(doc) ? [] : refusedBy(validate.errors);
+      });
+      if (refused.length === 0) return doc;
+      const unknown = refused.flatMap(({ path, places: [first, ...rest] }) => [...first].filter((key) => rest.every((keys) => keys.has(key))).map((key) => [path, key]));
+      // Each key is known in one of the forms, so they do not fit together. That is a fault. A large document names only one
+      // key of each form, so there nobody can tell.
+      if (unknown.length === 0 && !large) return doc;
+      if (unknown.length === 0) break;
+      for (const [path, key] of unknown) {
+        const holder = path.split('/').slice(1).reduce((value, step) => value?.[step.replaceAll('~1', '/').replaceAll('~0', '~')], doc);
+        if (holder) delete holder[key];
+      }
+    }
+    throw new TooLarge('it is large and of a later patch of stac-opensensor, with fields that the pinned one does not know');
+  };
   return {
     pin: { repository: pin.repository, commit: pin.commit },
     registries,
@@ -155,7 +196,9 @@ export const makeSpec = ({ pin, checks, canonical, portolan, schemas, profile: p
       const { doc, errorsWith } = versions.document(given);
       return errorsWith(profileErrors(file, doc, large));
     },
+    known,
     versionOf: versions.versionOf,
+    isLater: versions.isLater,
     // Whether a document is of a version that can say indoor or outdoor. Nothing is known about another minor version.
     canHavePlacement: (doc) => versions.isOfMinor(versions.versionOf(doc)) && versions.versionOf(doc) !== NO_PLACEMENT,
     // The columns of a Collection are those of its template, so the template check holds for them too.

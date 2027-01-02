@@ -29,6 +29,7 @@ const table = [
   ['DOC-001', 'error', 'json', 'A document is not JSON or is not the expected STAC type', `${P}, Catalog layout`],
   ['DOC-002', 'error', 'json', 'A document breaks the STAC 1.1.0 schema or the schema of an extension it names', 'STAC 1.1.0, schemas pinned in spec.json'],
   ['DOC-003', 'warning', 'json', 'A document names an extension that spec.json does not pin, so it is not checked', TOOL],
+  ['DOC-004', 'info', 'json', 'A Thing has documents of a later patch of stac-opensensor than the pinned one. A field in them that the pinned one does not know is not checked', `${P}, Versioning`],
 
   ['CAT-001', 'error', 'json', 'A Catalog breaks the rules of the profile', `${P}, Portolan`],
   ['CAT-002', 'error', 'json', 'The id of a year or month Catalog is not that of its folder', `${P}, Catalog host documents`],
@@ -46,6 +47,7 @@ const table = [
   ['COL-010', 'info', 'json', 'The Thing has no Collection yet. A board sends it after all other files. Only a run with --thing says this', `${P}, Writers`],
   ['COL-011', 'warning', 'json', 'The Collection does not say indoor or outdoor as its newest file with a File Item does. A board writes the file first and the Collection after it', `${P}, Placement`],
   ['COL-012', 'info', 'json', 'A fixed Thing does not say whether it is indoors or outdoors', `${P}, Placement`],
+  ['COL-013', 'warning', 'json', 'The Collection names another version of stac-opensensor than its newest file with a File Item. A board writes the file first and the Collection after it', `${P}, Versioning`],
 
   ['LNK-001', 'error', 'json', 'A link names a document that is not in the store', `${P}, Portolan`],
   ['LNK-002', 'error', 'json', 'A File Item is not linked by its month Catalog', `${P}, Portolan`, true],

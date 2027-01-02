@@ -51,8 +51,10 @@ test('an older file beside newer ones is the only one that fails', async (t) => 
 
 // Other patches than that of the fixture, the pinned one and one that no spec has yet.
 const PATCHES = [PINNED, `${MINOR}.12`];
-// Only a later patch has the info that a Thing does not say whether it is indoors.
-const plain = ({ summary: { info, by_rule: { 'OST-COL-012': silent = 0, ...rules }, ...summary }, result, complete, counts }) => ({ ...summary, info: info - silent, rules, result, complete, counts });
+const isLater = (version) => Number(version.split('.')[2]) > Number(PINNED.split('.')[2]);
+// Without the two infos that only a later patch has. One is that a Thing does not say whether it is indoors, and the other that
+// the patch is later than the pinned one.
+const plain = ({ summary: { info, by_rule: { 'OST-COL-012': silent = 0, 'OST-DOC-004': later = 0, ...rules }, ...summary }, result, complete, counts }) => ({ ...summary, info: info - silent - later, rules, result, complete, counts });
 
 test('a store of any patch of the pinned minor version gets the same report', async (t) => {
   const want = new Map(await Promise.all(MODES.map(async (mode) => [mode, plain(await validate(new Copy(t).root, { mode }))])));
@@ -69,11 +71,20 @@ test('files of different patches stand side by side in one Thing', async (t) => 
   const pair = ['json', 'parquet'].map((end) => `${FILE}.${end}`);
   for (const version of PATCHES) {
     // A new file beside old ones with the old and with the new Collection, and an old file beside new ones.
-    for (const paths of [pair, [collection, ...pair], [collection], undefined]) {
+    // The pair is the newest file of its Thing. The Collection names the version of that one, or it is behind and gives a warning.
+    for (const [paths, isBehind] of [[pair, true], [[collection, ...pair], false], [[collection], true], [undefined, true]]) {
       const store = new Copy(t);
       if (paths) setVersion(store, version, paths);
       else setVersion(store, version, store.files().filter((path) => !pair.includes(path)));
-      assert.deepEqual(plain(await validate(store.root, { mode: 'deep' })), want, `${version} ${paths}`);
+      const report = await validate(store.root, { mode: 'deep' });
+      const behind = report.findings.filter(({ rule }) => rule === 'OST-COL-013');
+      assert.deepEqual(behind.map(({ severity, path }) => [severity, path]), isBehind ? [['warning', collection]] : []);
+      if (isBehind) assert.deepEqual([behind[0].expected, behind[0].actual].sort(), [MADE, version].sort());
+      const { 'OST-COL-013': warnings = 0, ...rules } = plain(report).rules;
+      assert.deepEqual({ ...plain(report), warning: plain(report).warning - warnings, rules }, want, `${version} ${paths}`);
+      // Once for each Thing, and never for a patch that the pinned schemas know.
+      const other = paths ? 0 : 1;
+      assert.equal(named(report, 'OST-DOC-004').length, isLater(version) ? 1 + other : 0);
     }
   }
 });
@@ -131,6 +142,77 @@ test('a document names both schemas of one version, and no other one', async (t)
       assert.deepEqual(errors.map(([rule, path]) => [rule, path]).sort(), [['OST-COL-001', collection], ['OST-DOC-002', collection]]);
       assert.ok(errors.some(([, , message]) => /duplicate items/.test(message)));
     }
+  }
+});
+
+test('a field that only a later patch has is no fault there', async (t) => {
+  const add = (store, version) => {
+    setVersion(store, version);
+    store.json(collection, (d) => {
+      d['opensensor:new~/field'] = { a: 1 };
+      Object.values(d['opensensor:scales'])[0].new = 1;
+      for (const column of d.item_assets.data['table:columns']) {
+        column['opensensor:hint'] = 'x';
+        // Either of two forms, so the schema refuses equals in one of them.
+        if (column['opensensor:valid_when']) column['opensensor:valid_when'].new = 'x';
+      }
+    });
+    assert.ok(store.read(collection).includes('"equals"'));
+    store.json(`${FILE}.json`, (d) => {
+      d.properties['opensensor:new'] = 'x';
+      for (const column of d.assets.data['table:columns']) column['opensensor:hint'] = 'x';
+    });
+    store.key(FILE, 'opensensor', (d) => { d.thing.new = 'x'; });
+    return store;
+  };
+  for (const mode of MODES) {
+    const late = await validate(add(new Copy(t), `${MINOR}.12`).root, { mode });
+    assert.deepEqual([errorsOf(late), late.result, late.summary.by_rule['OST-DOC-004']], [[], 'pass', 2], mode);
+    assert.match(named(late, 'OST-DOC-004')[0], /v0\.2\.12.* not checked/);
+    // A patch that this tool knows has no such field.
+    for (const version of [MADE, PINNED]) {
+      const report = await validate(add(new Copy(t), version).root, { mode });
+      const rules = new Set(errorsOf(report).map(([rule, path]) => `${rule} ${path}`));
+      assert.ok(rules.has(`OST-COL-001 ${collection}`) && rules.has(`OST-ITM-001 ${FILE}.json`), `${version} ${[...rules]}`);
+      assert.equal(named(report, 'OST-DOC-004').length, 0);
+    }
+  }
+});
+
+test('a data file of a later patch is named too when its File Item is of another one', async (t) => {
+  const store = new Copy(t);
+  setVersion(store, `${MINOR}.12`, [`${FILE}.parquet`]);
+  for (const mode of MODES) assert.equal(named(await validate(store.root, { mode }), 'OST-DOC-004').length, mode === 'json' ? 0 : 1, mode);
+});
+
+test('a field that is not known hides no other fault', async (t) => {
+  const store = new Copy(t);
+  setVersion(store, `${MINOR}.12`);
+  store.json(collection, (d) => { d['opensensor:new'] = 1; d['opensensor:mobility'] = 'flying'; });
+  store.json(`${FILE}.json`, (d) => { d.properties['opensensor:new'] = 1; d.properties['opensensor:file_counter'] += 1; });
+  const errors = errorsOf(await validate(store.root, { mode: 'deep' }));
+  assert.deepEqual([...new Set(errors.map(([rule, path]) => `${rule} ${path}`))].sort(), [`OST-COL-001 ${collection}`, `OST-ITM-008 ${FILE}.json`]);
+  for (const [, , message] of errors) assert.doesNotMatch(message, /opensensor:new|additional/);
+});
+
+test('the two forms of a gate do not fit together in a later patch either', async (t) => {
+  const store = new Copy(t);
+  setVersion(store, `${MINOR}.12`);
+  store.json(collection, (d) => { Object.assign(d.item_assets.data['table:columns'].find((c) => c['opensensor:valid_when'])['opensensor:valid_when'], { equals: 1, finite: true, new: 1 }); });
+  assert.deepEqual(errorsOf(await validate(store.root)).map(([rule, path]) => [rule, path]), [['OST-COL-001', collection]]);
+});
+
+test('a large document with very many new fields is not judged, and no fault', async (t) => {
+  for (const [count, result] of [[40, 'pass'], [200, 'incomplete']]) {
+    const store = new Copy(t);
+    setVersion(store, `${MINOR}.12`);
+    store.json(collection, (d) => {
+      // Above the limit in bytes for a document that is checked fault by fault.
+      d.description = 'x'.repeat(300 * 1024);
+      for (let i = 0; i < count; i += 1) d[`opensensor:new${i}`] = i;
+    });
+    const report = await validate(store.root);
+    assert.deepEqual([errorsOf(report), report.result], [[], result], String(count));
   }
 });
 

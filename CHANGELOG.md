@@ -6,14 +6,14 @@ What a caller sees. The pinned commit of stac-opensensor is in `spec.json`.
 
 **Files of each v0.2.x of stac-opensensor are checked now, and not only those of v0.2.0.** A patch of the spec only adds to it, so old
 and new files can stand side by side in one Thing. The pinned version is v0.2.1, in which a fixed Thing can say whether it is indoors or
-outdoors. This version has two new rules, `OST-COL-011` and `OST-COL-012`.
+outdoors. This version has four new rules, `OST-COL-011`, `OST-COL-012`, `OST-COL-013` and `OST-DOC-004`.
 
 ### What a caller must change
 
 - **The pinned commit in `spec.json` is a new one**, and `published` names v0.2.1. A caller with its own copy moves it together with
   this version.
-- **A table of the rules needs a line for `OST-COL-011` and one for `OST-COL-012`** when it names each rule. They are a warning and an
-  info, so neither changes the result.
+- **A table of the rules needs a line for each of the four new rules** when it names each rule. `OST-COL-011` and `OST-COL-013` are
+  warnings, `OST-COL-012` and `OST-DOC-004` are infos, so none of them changes the result.
 - `OST-ITM-008` has a new title and can come for the version and the placement too.
 - **The same store can get another result.** A Collection or a File Item of another v0.2.x gave `OST-COL-001` or `OST-ITM-001`. Now it
   is checked like one of v0.2.0. Nothing else changes for a store that has only v0.2.0.
@@ -23,7 +23,9 @@ outdoors. This version has two new rules, `OST-COL-011` and `OST-COL-012`.
 
 - The `opensensor` key of a data file was already taken with any patch. Now a Collection and a File Item are too, in each mode.
 - A document that names `schema.json` and `profile.json` of two different v0.2.x is still an error, and the text says so.
-- An `opensensor:` field that the pinned version does not know is still an error.
+- A document of a later patch than the pinned one gives the info `OST-DOC-004`, once for each Thing and version. A field in it that the
+  pinned version does not know is no error and is not checked. In a document of the pinned version or an older patch it is still an error.
+- A Collection that names another version than its newest file is the warning `OST-COL-013`.
 - A File Item that names another version than the footer of its own file is now `OST-ITM-008`. In one Thing the files can differ.
 
 ### Indoors and outdoors

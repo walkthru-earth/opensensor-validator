@@ -74,7 +74,9 @@ const cases = [
   ['the Collection says indoors and its newest file says nothing', (s) => {
     setVersion(s, '0.2.1', [collection]);
     s.json(collection, (d) => { d['opensensor:placement'] = 'indoor'; });
-  }, { json: ['COL-011'] }],
+  }, { json: ['COL-011', 'COL-013'] }],
+  ['the newest file is of another patch than the Collection', (s) => setVersion(s, '0.2.1', [item, parquet]), { json: ['COL-013'] }],
+  ['an older file is of a patch that this tool does not know', (s) => setVersion(s, '0.2.99', ['json', 'parquet'].map((end) => `${DAY}/data_0300.${end}`)), { json: ['DOC-004'] }],
   ['a fixed Thing of v0.2.1 says neither indoors nor outdoors', (s) => setVersion(s, '0.2.1', [collection, item, parquet]), { json: ['COL-012'] }],
   ['the address of the store has a path', (s) => s.json(collection, (d) => { d['storage:schemes'].upload.platform += '/x'; }), { json: ['COL-001'] }],
   ['the address of the store has a query', (s) => s.json(collection, (d) => { d['storage:schemes'].upload.platform += '?x'; }), { json: ['COL-001'] }],
