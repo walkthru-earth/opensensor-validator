@@ -35,7 +35,7 @@ A command and a library that check an OpenSensor store. Read [README.md](README.
 | `test/thing.test.mjs` | The options `thing` and `bucket`, a Thing with no Collection yet, and the member `thing` of the report |
 | `test/months.test.mjs`, `test/months.mjs` | The option `maxMonths` and the limit of the findings, on a Thing of many months in memory |
 | `test/listing.test.mjs` | The memory of a long listing, and links that are newer than the listing |
-| `test/version.test.mjs` | Stores of another version of stac-opensensor than the pinned one, and the bytes of the made fixture |
+| `test/version.test.mjs` | Stores of another version of stac-opensensor than the pinned one, where another patch is no fault, and the bytes of the made fixture |
 | `scripts/fixtures.mjs` | `npm run fixtures` makes `test/fixtures/store/` for the pinned version from `store-v0.1.0/` |
 | `test/fixtures/` | Four real files of two boards at v0.1.0, the store that is made from them, and the reports of v0.1.0 of this tool. See its README.md |
 
@@ -68,7 +68,7 @@ A command and a library that check an OpenSensor store. Read [README.md](README.
 - A caller can change a severity but never switch a rule off, and the report always names the change.
 - The tool never writes to a store.
 - The spec moves with `npm run vendor -- --commit <40 hex>`, then `npm run fixtures`. For a new version set `published` in
-  `spec.json` between the two. Only one version is checked, so there is never a second set of schemas. opensensor-registry pins the same commit in its own
+  `spec.json` between the two. Each patch of the pinned minor version is checked as the pinned one, so there is never a second set of schemas. opensensor-registry pins the same commit in its own
   `spec.json`, so move both together. Never use the schemas published on github.io for the profile.
 - Dependencies have exact versions and a lock file. Few is better than many.
 - Update README.md, RULES.md and this file in the same change.

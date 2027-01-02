@@ -7,7 +7,7 @@ An OpenSensor store holds one folder for each Thing, a sensor device. The folder
 file for each 15 minutes and one STAC File Item beside each file. The rules come from
 [stac-opensensor](https://github.com/walkthru-earth/stac-opensensor), at the commit in [spec.json](spec.json).
 
-It checks one version of stac-opensensor, the one in `published` of spec.json. See
+It checks one minor version of stac-opensensor, that of `published` in spec.json. For v0.2.0 these are all files of v0.2.x. See
 [A store of another version](#a-store-of-another-version).
 
 The idea and the shape follow [rashid](https://github.com/portolan-sdi/rashid), the validator for Portolan catalogs.
@@ -330,17 +330,28 @@ To find only the data of a time when the Thing was fixed, look at each File Item
 
 ## A store of another version
 
-A board never changes a file that is finished, so a store can hold files of an older version of stac-opensensor. This tool
-does not check them by their own version. It checks only the pinned one, and there is no option for another.
+A board never changes a file that is finished, so a store can hold files of more than one version of stac-opensensor. This tool
+has the rules of one version only, the pinned one, and there is no option for another.
 
-- Each Collection, File Item and `opensensor` key of another version gives one finding, `OST-COL-001`, `OST-ITM-001` or
-  `OST-PQT-008`. All three are errors, so the result is `fail`. The text names both versions and says that this alone does not
+**Another patch of the same minor version is no fault.** With v0.2.0 pinned, files of v0.2.1 and v0.2.12 are checked by the rules of
+v0.2.0, beside older ones in the same Thing.
+
+- An `opensensor:` field that only a newer patch has is still an error, since the pinned rules do not know it. So this tool has to
+  move to a new patch before the boards do.
+- A Collection or a File Item has to name `schema.json` and `profile.json` of one version. If not, that is an error.
+- The patch of a File Item is not compared with that of its data file.
+- The report does not say which patch a file has.
+
+**A document of another minor version is an error.**
+
+- Each Collection, File Item and `opensensor` key of such a version gives one finding, `OST-COL-001`, `OST-ITM-001` or
+  `OST-PQT-008`. All three are errors, so the result is `fail`. The text names the version and says that this alone does not
   mean that the document is broken.
 - The rest of the document is checked as if it was of the pinned version, and other faults stand behind that sentence.
 - A file with such a key is not compared with its File Item in full, nor with the template of the Collection or the counters of
   the other files, like any file whose key is not valid. A missing File Item is then only the info `OST-PAR-003`.
 - With `--max-files` or `--max-months` older files that are left out give no finding. So a board with new firmware passes as soon
-  as its Collection and its newest files are of the pinned version.
+  as its Collection and its newest files are of the pinned minor version.
 - To check a store of v0.1.0 use the release v0.3.1 of this tool.
 
 ## Change a severity

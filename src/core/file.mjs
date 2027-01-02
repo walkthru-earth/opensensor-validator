@@ -351,7 +351,7 @@ export const compareRows = async ({ report, spec, collection }, bytes, rows, fac
     return;
   }
   const groups = new Map();
-  for (const text of spec.canonical.differences(item, built.item)) {
+  for (const text of spec.canonical.differences(spec.asPinned(item), built.item)) {
     if (!facts.sameTemplate && text.startsWith('.assets.data.table:columns')) continue;
     const rule = RULE_OF.find(([pattern]) => pattern.test(text))?.[1] ?? 'ITM-011';
     if (!groups.has(rule)) groups.set(rule, []);
