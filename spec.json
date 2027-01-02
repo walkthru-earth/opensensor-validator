@@ -1,19 +1,19 @@
 {
   "repository": "https://github.com/walkthru-earth/stac-opensensor",
-  "commit": "b6e02002cf4fab628924aacc557dd8de6ccf9c4c",
+  "commit": "27a5e54d379895d63c4f3efa06a2519e94edf7a4",
   "published": "https://walkthru-earth.github.io/stac-opensensor/v0.2.1/",
   "files": {
     "json-schema/schema.json": "48b9c336a19b7605770a6b6173eb492659fbb602e30ad456e2b3f83a023ef1d4",
     "json-schema/profile.json": "5ad3bd02f9864dbaa5b226d4cbde3f420e49f8c036a2e3a065e27c1857cb6324",
     "json-schema/template.json": "6e87e5919520735c93e46a6c3e94f6120824c81a29601ce685597f168922fb5e",
-    "json-schema/footer.json": "de173daa06a5a245d43816896259b1fc581e8e2de23d79e949ff4a3cf67fb36e",
+    "json-schema/footer.json": "3bb7c63b5225d6f2f22d8361e79db6aa6aa50c0217b1fdecef431d3acb30697e",
     "json-schema/registry.json": "729067e2be9d49d8832896573346d6110e1ec0812a325a0460b72f7ba1d3a1b7",
     "registry/boards.json": "2c5732816a3828b60730d7d48e6f1fdba293d50d225be1c87b97107fc5af43ce",
     "registry/columns.json": "eab4b69f0dd71a846d2e0ef8cba09213c0f0a5fe02af439e997d84bc570723b2",
     "registry/properties.json": "2a4b278a57924eb2947d6e04968eccd03ad4562b6c4f6bb0c134b0e8a7e01067",
     "registry/scales.json": "ab306f2e1dad905320e9c5227c8dfc5cdf9f9ba0f121f8f9c41ba808fc29cc7c",
     "scripts/canonical.mjs": "d49c6059e824031299ea62ef3a9f3d1fc7a346a3106d7aee6d1dfe5fc0f912ad",
-    "scripts/checks.mjs": "122a78bf4da85615163b57c6578a2196dff96b7711882a73f4927b13ef90c3ac",
+    "scripts/checks.mjs": "3ab6a20ec805c80e8a515d3f1a5c17bf08eee6b1fcd628bf2fdc0b0f107ffe0d",
     "scripts/portolan.mjs": "d61f962b079207448b5fdec1c75af3e5fd8f93b88978c03e6a3cad63155a855f"
   },
   "schemas": {
