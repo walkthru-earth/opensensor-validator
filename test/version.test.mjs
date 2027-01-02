@@ -4,7 +4,7 @@ import { cpSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { MODES, validate } from '../src/index.mjs';
 import { MADE, OLD_STORE, STORE, filesOf, madeStore } from '../scripts/fixtures.mjs';
-import { CORES3, Copy, EPAPER, FILE, MONTH, setVersion, spec } from './store.mjs';
+import { CORES3, Copy, DAY, EPAPER, FILE, MONTH, setVersion, spec } from './store.mjs';
 
 const OLD = 'https://walkthru-earth.github.io/stac-opensensor/v0.1.0/';
 // The number comes from the pin, so that a new one needs no change here.
@@ -158,6 +158,8 @@ test('a field that only a later patch has is no fault there', async (t) => {
       }
     });
     assert.ok(store.read(collection).includes('"equals"'));
+    // A name on the way to the field can have the two signs that a path of a fault writes in another way.
+    store.json(collection, (d) => { d.item_assets['a~/b'] = { ...d.item_assets.data, 'table:columns': [{ ...d.item_assets.data['table:columns'][0], 'opensensor:hint': 'x' }] }; });
     store.json(`${FILE}.json`, (d) => {
       d.properties['opensensor:new'] = 'x';
       for (const column of d.assets.data['table:columns']) column['opensensor:hint'] = 'x';
@@ -183,6 +185,25 @@ test('a data file of a later patch is named too when its File Item is of another
   const store = new Copy(t);
   setVersion(store, `${MINOR}.12`, [`${FILE}.parquet`]);
   for (const mode of MODES) assert.equal(named(await validate(store.root, { mode }), 'OST-DOC-004').length, mode === 'json' ? 0 : 1, mode);
+});
+
+test('a Thing with files of several later patches names them in one info', async (t) => {
+  const store = new Copy(t);
+  for (const [name, patch] of [['data_0300', 12], ['data_0300_02', 3], ['data_0315', 12]]) setVersion(store, `${MINOR}.${patch}`, ['json', 'parquet'].map((end) => `${DAY}/${name}.${end}`));
+  for (const mode of MODES) assert.deepEqual(named(await validate(store.root, { mode }), 'OST-DOC-004').map((text) => /stac-opensensor (.*), and/.exec(text)[1]), [`v${MINOR}.3, v${MINOR}.12`], mode);
+  // No more than a few of them, since a hostile store can name any number.
+  const many = new Copy(t);
+  const files = ['data_0300', 'data_0300_02', 'data_0315'].flatMap((name) => ['json', 'parquet'].map((end) => `${DAY}/${name}.${end}`));
+  for (const [i, path] of [collection, ...files].entries()) setVersion(many, `${MINOR}.${i + 2}`, [path]);
+  const [text, ...more] = named(await validate(many.root), 'OST-DOC-004');
+  assert.ok(text.includes(`v${MINOR}.2, v${MINOR}.3, v${MINOR}.4, v${MINOR}.5, v${MINOR}.6 and 2 more, and a field`) && more.length === 0, text);
+});
+
+test('a later patch of another minor version is only the error for that version', async (t) => {
+  const store = new Copy(t);
+  setVersion(store, '0.3.9');
+  const report = await validate(store.root, { mode: 'header' });
+  assert.deepEqual([named(report, 'OST-DOC-004'), report.summary.by_rule['OST-COL-001'], report.summary.by_rule['OST-ITM-001']], [[], 2, 4]);
 });
 
 test('a field that is not known hides no other fault', async (t) => {

@@ -73,11 +73,16 @@ const parseError = (e) => {
 };
 
 // A later patch of the spec only adds to the pinned one, so its files are checked as far as they are known here. This says it
-// once for each Thing and version.
+// once for each Thing. The versions are only known when the whole Thing was read, so the text is made at the end.
+const MAX_VERSIONS = 5;
 export const noteLater = ({ report, spec, laterPatches }, store, version) => {
-  if (!laterPatches || !spec.isLater(version) || laterPatches.has(version)) return;
+  if (!laterPatches || !spec.isLater(version)) return;
   laterPatches.add(version);
-  report.add('DOC-004', store.label(''), `it has files of stac-opensensor v${version}, and a field that came after the pinned version is not checked`);
+  report.add('DOC-004', store.label(''), () => {
+    const all = [...laterPatches].sort((a, b) => a.split('.')[2] - b.split('.')[2]).map((one) => `v${one}`);
+    const more = all.length > MAX_VERSIONS ? ` and ${all.length - MAX_VERSIONS} more` : '';
+    return `it has files of stac-opensensor ${all.slice(0, MAX_VERSIONS).join(', ')}${more}, and a field that came after the pinned version is not checked`;
+  });
 };
 
 // Reads one STAC document and runs the checks that need only itself. null means missing, undefined means not usable.

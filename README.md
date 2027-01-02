@@ -353,7 +353,7 @@ has the rules of one version only, the pinned one, and there is no option for an
 **Another patch of the same minor version is no fault.** With v0.2.1 pinned, files of v0.2.0 and v0.2.12 are checked too, beside
 each other in the same Thing. The schemas and the code of the pinned commit take each v0.2.x.
 
-- **A later patch than the pinned one is an info.** `OST-DOC-004` comes once for each Thing and version. A field that the pinned
+- **A later patch than the pinned one is an info.** `OST-DOC-004` comes once for each Thing and names the versions. A field that the pinned
   version does not know is no error in such a document, and it is not checked. All other fields are checked as before.
 - In a document of the pinned version or an older patch a field that is not known is still an error.
 - A document above 256 KiB or 10,000 values that has very many new fields is not judged. That gives `incomplete`.

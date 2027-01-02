@@ -26,7 +26,7 @@ rules with their ids and severities, the shape of the report, the exports, the o
 
 - The `opensensor` key of a data file was already taken with any patch. Now a Collection and a File Item are too, in each mode.
 - A document that names `schema.json` and `profile.json` of two different v0.2.x is still an error, and the text says so.
-- A document of a later patch than the pinned one gives the info `OST-DOC-004`, once for each Thing and version. A field in it that the
+- A document of a later patch than the pinned one gives the info `OST-DOC-004`, once for each Thing. A field in it that the
   pinned version does not know is no error and is not checked. In a document of the pinned version or an older patch it is still an error.
 - A Collection that names another version than its newest file is the warning `OST-COL-013`.
 - A File Item that names another version than the footer of its own file is now `OST-ITM-008`. In one Thing the files can differ.
