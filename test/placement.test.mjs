@@ -104,6 +104,10 @@ test('a word other than the two is an error in each document', async (t) => {
     assert.deepEqual(await errors(item, 'header'), ['ITM-001', 'ITM-008']);
     assert.deepEqual(await errors(footer, 'header'), ['PQT-008']);
     assert.deepEqual(await errors(collection, 'json'), ['COL-001']);
+    // The Collection says something, even if it cannot be used. So nobody is asked for an answer.
+    const silent = thing(t, [OLD, OLD, undefined]);
+    setCollection(silent, word);
+    assert.deepEqual(one(await check(silent), 'COL-012'), [], String(word));
     for (const rule of ['COL-011', 'COL-012']) assert.deepEqual(one(await check(collection), rule), [], `${word} ${rule}`);
   }
 });

@@ -222,7 +222,10 @@ test('a File Item has the version of the footer of its own file', async (t) => {
     setVersion(store, PINNED, [`${FILE}.${end}`]);
     assert.deepEqual(errorsOf(await validate(store.root, { mode: 'json' })), []);
     for (const mode of ['header', 'deep']) {
-      assert.deepEqual(errorsOf(await validate(store.root, { mode })), [['OST-ITM-008', `${FILE}.json`, `its version is ${item}, the footer says ${footer}`]], `${end} ${mode}`);
+      const report = await validate(store.root, { mode });
+      assert.deepEqual(errorsOf(report), [['OST-ITM-008', `${FILE}.json`, `its version is ${item}, the footer says ${footer}`]], `${end} ${mode}`);
+      // The Collection is compared with the footer, and not with a File Item that says something else.
+      assert.equal(named(report, 'OST-COL-013').length, footer === MADE ? 0 : 1, `${end} ${mode}`);
     }
   }
 });
