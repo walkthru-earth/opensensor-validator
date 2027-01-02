@@ -2,11 +2,12 @@
 
 What a caller sees. The pinned commit of stac-opensensor is in `spec.json`.
 
-## Unreleased
+## v0.8.0
 
 **Files of each v0.2.x of stac-opensensor are checked now, and not only those of v0.2.0.** A patch of the spec only adds to it, so old
 and new files can stand side by side in one Thing. The pinned version is v0.2.1, in which a fixed Thing can say whether it is indoors or
-outdoors. This version has four new rules, `OST-COL-011`, `OST-COL-012`, `OST-COL-013` and `OST-DOC-004`.
+outdoors. This version has four new rules, `OST-COL-011`, `OST-COL-012`, `OST-COL-013` and `OST-DOC-004`. The other
+rules with their ids and severities, the shape of the report, the exports, the options and the needed Node version are those of v0.7.0.
 
 ### What a caller must change
 
@@ -14,6 +15,8 @@ outdoors. This version has four new rules, `OST-COL-011`, `OST-COL-012`, `OST-CO
   this version.
 - **A table of the rules needs a line for each of the four new rules** when it names each rule. `OST-COL-011` and `OST-COL-013` are
   warnings, `OST-COL-012` and `OST-DOC-004` are infos, so none of them changes the result.
+- **A caller with its own check of `stac_extensions` has to take each v0.2.x there too.** One that compares with the exact address
+  of `published` refuses each Collection of v0.2.0 as soon as its pin moves.
 - `OST-ITM-008` has a new title and can come for the version and the placement too.
 - **The same store can get another result.** A Collection or a File Item of another v0.2.x gave `OST-COL-001` or `OST-ITM-001`. Now it
   is checked like one of v0.2.0. Nothing else changes for a store that has only v0.2.0.
