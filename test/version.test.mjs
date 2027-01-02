@@ -120,6 +120,16 @@ test('a document names both schemas of one version, and no other one', async (t)
       assert.deepEqual(errors.map(([rule]) => rule), ['OST-DOC-002'], String(of));
       assert.match(errors[0][2], /duplicate items/);
     }
+    // So is a schema of an older patch that is there twice beside them.
+    for (const name of ['schema', 'profile']) {
+      const twice = new Copy(t);
+      setVersion(twice, version);
+      const again = `https://walkthru-earth.github.io/stac-opensensor/v${MADE}/${name}.json`;
+      twice.json(collection, (d) => { d.stac_extensions.push(again, again); });
+      const errors = errorsOf(await validate(twice.root));
+      assert.deepEqual(errors.map(([rule, path]) => [rule, path]).sort(), [['OST-COL-001', collection], ['OST-DOC-002', collection]]);
+      assert.ok(errors.some(([, , message]) => /duplicate items/.test(message)));
+    }
   }
 });
 
