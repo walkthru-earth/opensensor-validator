@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { MODES, exitCodeOf, validate } from '../src/index.mjs';
+import { MADE } from '../scripts/fixtures.mjs';
 import { Copy, DAY, EPAPER, FILE, setVersion } from './store.mjs';
 import { BASE, hiding, limits, newRules, server } from './web.mjs';
 
@@ -72,6 +73,24 @@ test('a fixed Thing with no answer is an info, once for each Thing and never for
   assert.deepEqual(one(report, 'COL-012').map(({ path }) => path), [COLLECTION]);
 });
 
+test('a Thing that moves, or whose Collection names no usable version, is not asked for an answer', async (t) => {
+  const moving = thing(t, [OLD, OLD, undefined]);
+  moving.json(COLLECTION, (d) => { d['opensensor:mobility'] = 'moving'; });
+  const edit = (change) => {
+    const store = thing(t, [OLD, OLD, undefined]);
+    store.json(COLLECTION, (d) => { d.stac_extensions = change(d.stac_extensions); });
+    return store;
+  };
+  const isOurs = (url) => url.includes('/stac-opensensor/');
+  const none = edit((all) => all.filter((url) => !isOurs(url)));
+  const two = edit((all) => [...all, ...all.filter(isOurs).map((url) => url.replace(`v${NEW}`, `v${MADE}`))]);
+  // The field came with v0.2.1, and nobody knows what another minor version has.
+  const others = ['0.1.0', '0.3.0', '0.1.1'].map((version) => edit((all) => all.map((url) => url.replace(`/stac-opensensor/v${NEW}/`, `/stac-opensensor/v${version}/`))));
+  for (const [i, store] of [moving, none, two, ...others].entries()) {
+    for (const mode of MODES) assert.deepEqual(one(await check(store, { mode }), 'COL-012'), [], `${i} ${mode}`);
+  }
+});
+
 test('a word other than the two is an error in each document', async (t) => {
   for (const word of ['unknown', 'Indoor', '', null, 1, true]) {
     const item = thing(t, [OLD, OLD, 'indoor']);
@@ -85,7 +104,7 @@ test('a word other than the two is an error in each document', async (t) => {
     assert.deepEqual(await errors(item, 'header'), ['ITM-001', 'ITM-008']);
     assert.deepEqual(await errors(footer, 'header'), ['PQT-008']);
     assert.deepEqual(await errors(collection, 'json'), ['COL-001']);
-    assert.deepEqual(one(await check(collection), 'COL-011'), []);
+    for (const rule of ['COL-011', 'COL-012']) assert.deepEqual(one(await check(collection), rule), [], `${word} ${rule}`);
   }
 });
 
@@ -116,6 +135,8 @@ test('a File Item has the answer of its own footer', async (t) => {
         const found = report.findings.filter(({ severity }) => severity === 'error');
         assert.deepEqual(found.map(({ rule, path }) => [rule, path]), [['OST-ITM-008', `${stem.slice(EPAPER.length + 1)}.json`]], `${item} ${footer} ${mode}`);
         assert.match(found[0].message, /opensensor:placement/);
+        // The Collection is compared with the footer, and not with a File Item that says something else.
+        assert.equal(one(report, 'COL-011').length, stem === FILE && footer !== 'indoor' ? 1 : 0, `${item} ${footer} ${stem}`);
       }
     }
   }
@@ -155,16 +176,26 @@ test('a newer file that could not be read says nothing about the answer', async 
   assert.ok(!newRules(report).some((rule) => /^COL/.test(rule)), newRules(report).join());
 });
 
-test('a Collection that got the new answer during the run is no warning', async (t) => {
+test('a Collection that changes during the run is a warning only when no read of it fits', async (t) => {
   const store = thing(t, ['indoor', 'indoor', 'outdoor']);
-  const before = JSON.stringify({ ...JSON.parse(store.read(COLLECTION)), [PLACEMENT]: 'indoor' });
-  const { fetcher } = hiding(store, /data_0315/);
-  let late = false;
-  const report = await validate(BASE, { now: NOW, limits, fetcher: (href, options) => {
-    if (href.endsWith('data_0315.json')) late = true;
-    return href.endsWith(COLLECTION) && !late ? new Response(before) : fetcher(href, options);
-  } });
-  assert.deepEqual(one(report, 'COL-011'), []);
+  const { end_datetime: updated } = JSON.parse(store.read(`${FILES[1]}.json`)).properties;
+  const of = (word) => () => new Response(JSON.stringify({ ...JSON.parse(store.read(COLLECTION)), updated, [PLACEMENT]: word }));
+  // The listing does not have the newest file yet. before and later are the answers for the Collection, until that file is read and from then on.
+  const run = (before, later) => {
+    const { fetcher } = hiding(store, /data_0315/);
+    let isLate = false;
+    return validate(BASE, { now: NOW, limits, fetcher: (href, options) => {
+      if (href.endsWith('data_0315.json')) isLate = true;
+      return href.endsWith(COLLECTION) ? (isLate ? later() : before()) : fetcher(href, options);
+    } });
+  };
+  for (const [before, later, count] of [['indoor', 'outdoor', 0], ['outdoor', 'indoor', 0], ['indoor', 'indoor', 1]]) {
+    assert.equal(one(await run(of(before), of(later)), 'COL-011').length, count, `${before} ${later}`);
+  }
+  // When the last read fails nobody knows the word there is now.
+  const unread = await run(of('indoor'), () => new Response('', { status: 403 }));
+  assert.deepEqual([one(unread, 'COL-011'), unread.result], [[], 'incomplete']);
+  assert.match(one(unread, 'CRL-008').map(({ message }) => message).join(), /placement.* not judged/);
 });
 
 test('a new answer in the same cell is no new stay', async (t) => {

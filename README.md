@@ -340,7 +340,7 @@ owner says it, and no sensor can, so this tool never knows whether the word is t
 - The Collection says the same as the newest file that has a File Item. If not, `OST-COL-011` is a warning, as for the mobility above
   and with the same exceptions. An older file that differs is no fault.
 - A fixed Thing with no answer gives the info `OST-COL-012`, once for each Thing. It comes only when the Collection is of v0.2.1 or
-  later. When the newest file has an answer that the Collection lacks, only the warning comes.
+  a later v0.2.x. When the newest file has an answer that the Collection lacks, only the warning comes.
 - A new answer in the same cell is no move, so it starts no new stay in `places`.
 
 To use only outdoor data, look at each File Item and not at the Collection. A file without the field is not known to be outdoors.

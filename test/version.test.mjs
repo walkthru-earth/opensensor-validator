@@ -109,6 +109,7 @@ test('a document names both schemas of one version, and no other one', async (t)
       few.json(collection, (d) => { d.stac_extensions = d.stac_extensions.filter((url) => !url.endsWith(`v${version}/${name}.json`)); });
       const [[rule, path, text], ...more] = errorsOf(await validate(few.root));
       assert.deepEqual([rule, path, more], ['OST-COL-001', collection, []]);
+      assert.doesNotMatch(text, /is written for/);
       assert.ok(text.includes('must match pattern') && text.includes(`/${name}\\.json$`), text);
     }
     // An extension that is there twice.
@@ -191,9 +192,11 @@ test('the other faults of an older document are still named', async (t) => {
 });
 
 test('a document that names one schema of each version is not one of the pinned version', async (t) => {
-  const store = new Copy(t);
-  store.json(collection, (d) => { d.stac_extensions = d.stac_extensions.map((url) => url.replace(`v${MADE}/schema.json`, 'v0.1.0/schema.json')); });
-  assert.deepEqual(errorsOf(await validate(store.root)), [['OST-COL-001', collection, SENTENCE]]);
+  for (const name of ['schema', 'profile']) {
+    const store = new Copy(t);
+    store.json(collection, (d) => { d.stac_extensions = d.stac_extensions.map((url) => url.replace(`v${MADE}/${name}.json`, `v0.1.0/${name}.json`)); });
+    assert.deepEqual(errorsOf(await validate(store.root)), [['OST-COL-001', collection, SENTENCE]], name);
+  }
 });
 
 test('an older schema beside both of the minor version is one version too many', async (t) => {

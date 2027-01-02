@@ -64,6 +64,7 @@ const makeVersions = (published) => {
   const namedBy = (doc) => (Array.isArray(doc?.stac_extensions) ? doc.stac_extensions : []);
   return {
     isOwn: (one) => partsOf(one)?.minor === minor,
+    isOfMinor: (text) => text !== undefined && minorOf(text) === minor,
     // The one version that a document names, or undefined when it names none or two.
     versionOf: (doc) => {
       const all = new Set(namedBy(doc).map(partsOf).filter((one) => one !== undefined).map(({ full }) => full));
@@ -155,8 +156,8 @@ export const makeSpec = ({ pin, checks, canonical, portolan, schemas, profile: p
       return errorsWith(profileErrors(file, doc, large));
     },
     versionOf: versions.versionOf,
-    // Whether a document is of a version that can say indoor or outdoor.
-    canHavePlacement: (doc) => ![undefined, NO_PLACEMENT].includes(versions.versionOf(doc)),
+    // Whether a document is of a version that can say indoor or outdoor. Nothing is known about another minor version.
+    canHavePlacement: (doc) => versions.isOfMinor(versions.versionOf(doc)) && versions.versionOf(doc) !== NO_PLACEMENT,
     // The columns of a Collection are those of its template, so the template check holds for them too.
     columnErrors: (doc) => checks.templateColumnErrors(doc, registries.columnRegistry),
     // bytes is the length of the key as text.
