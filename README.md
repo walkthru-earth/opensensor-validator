@@ -355,6 +355,7 @@ each other in the same Thing. The schemas and the code of the pinned commit take
 
 - **A later patch than the pinned one is an info.** `OST-DOC-004` comes once for each Thing and names the versions. A field that the pinned
   version does not know is no error in such a document, and it is not checked. All other fields are checked as before.
+  In the `deep` mode this is also so for a new statistic, asset, link or extension of a File Item.
 - In a document of the pinned version or an older patch a field that is not known is still an error.
 - A document above 256 KiB or 10,000 values that has very many new fields is not judged. That gives `incomplete`.
 - A Collection or a File Item has to name `schema.json` and `profile.json` of one version. If not, that is an error.

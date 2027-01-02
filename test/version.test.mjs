@@ -206,6 +206,72 @@ test('a later patch of another minor version is only the error for that version'
   assert.deepEqual([named(report, 'OST-DOC-004'), report.summary.by_rule['OST-COL-001'], report.summary.by_rule['OST-ITM-001']], [[], 2, 4]);
 });
 
+// Places of a File Item outside of the fields of the profile, each with what a later patch could put there.
+const column = (d) => d.assets.data['table:columns'].find((c) => c.statistics?.mean !== undefined);
+const ADDED = {
+  'a field at the top': (d) => { d.new = { a: [1] }; },
+  'a property with no prefix': (d) => { d.properties.created = '2026-12-23T00:00:00Z'; },
+  'a field of the data asset': (d) => { d.assets.data.new = 1; },
+  'a title of a link, which other parts have': (d) => { d.links[0].title = 'x'; },
+  'a field of a column': (d) => { column(d).new = 1; },
+  'a new statistic': (d) => { column(d).statistics.median = 1; },
+  'another asset': (d) => { d.assets.more = { href: './more.json' }; },
+  'another link first': (d) => { d.links.unshift({ rel: 'describedby', href: 'https://example.org/' }); },
+  'a field of a link': (d) => { d.links[0].new = 1; },
+  'another extension first': (d) => { d.stac_extensions.unshift('https://example.org/schema.json'); },
+};
+
+test('what a later patch adds to a File Item is no error in any mode, and stays one in a patch that is known', async (t) => {
+  for (const [name, change] of Object.entries(ADDED)) {
+    for (const version of [`${MINOR}.12`, PINNED, MADE]) {
+      const store = new Copy(t);
+      setVersion(store, version);
+      store.json(`${FILE}.json`, change);
+      for (const mode of isLater(version) ? MODES : ['deep']) {
+        const report = await validate(store.root, { mode });
+        const errors = errorsOf(report).map(([rule, path]) => [rule, path]);
+        if (isLater(version)) assert.deepEqual([errors, report.result], [[], 'pass'], `${name} ${mode}`);
+        else assert.ok(errors.length === 1 && /^OST-ITM-01[01]$/.test(errors[0][0]) && errors[0][1] === `${FILE}.json`, `${name} ${version} ${errors}`);
+      }
+    }
+  }
+});
+
+test('a later patch hides no difference between a File Item and its rows', async (t) => {
+  const faults = {
+    'another value': ['ITM-010', (d) => { column(d).statistics.mean += 1; }],
+    'a statistic is gone': ['ITM-010', (d) => { delete column(d).statistics.mean; }],
+    'a column more': ['ITM-010', (d) => { d.assets.data['table:columns'].push({ name: 'more', type: 'int32' }); }],
+    'a link is gone': ['ITM-011', (d) => { d.links.pop(); }],
+    'a link is there twice': ['ITM-011', (d) => { d.links.push({ ...d.links.at(-1) }); }],
+    'an extension is gone': ['ITM-011', (d) => { d.stac_extensions = d.stac_extensions.filter((url) => !url.includes('/file/')); }],
+    'a point more': ['ITM-009', (d) => { d.geometry.coordinates[0].push(d.geometry.coordinates[0][0]); }],
+    'a placement that the footer does not have': ['ITM-008', (d) => { d.properties['opensensor:placement'] = 'indoor'; }],
+  };
+  for (const [name, [rule, change]] of Object.entries(faults)) {
+    const store = new Copy(t);
+    setVersion(store, `${MINOR}.12`);
+    store.json(`${FILE}.json`, (d) => { change(d); for (const add of Object.values(ADDED)) add(d); });
+    const rules = errorsOf(await validate(store.root, { mode: 'deep' })).filter(([, path]) => path === `${FILE}.json`).map(([id]) => id);
+    assert.ok(rules.includes(`OST-${rule}`), `${name} ${rules}`);
+  }
+});
+
+test('a later patch hides no statistic of a column that has no value', async (t) => {
+  const store = new Copy(t);
+  const { name } = column(JSON.parse(store.read(`${FILE}.json`)));
+  await store.rows(FILE, (rows) => { rows[name].fill(null); });
+  setVersion(store, `${MINOR}.12`);
+  const errors = async () => errorsOf(await validate(store.root, { mode: 'deep' }));
+  assert.deepEqual(await errors(), []);
+  store.json(`${FILE}.json`, (d) => {
+    const { statistics } = d.assets.data['table:columns'].find((c) => c.name === name);
+    assert.deepEqual(Object.keys(statistics), ['valid_percent']);
+    statistics.mean = 1;
+  });
+  assert.deepEqual((await errors()).map(([rule, path]) => [rule, path]), [['OST-ITM-010', `${FILE}.json`]]);
+});
+
 test('a field that is not known hides no other fault', async (t) => {
   const store = new Copy(t);
   setVersion(store, `${MINOR}.12`);

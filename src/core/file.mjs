@@ -340,6 +340,36 @@ export const checkRows = ({ report, collection }, { raw, rows }, facts) => {
   if (loud.length > 0) add('ROW-009', loud.map((c) => `${c.name} without ${c['opensensor:valid_when'].column} ${show(c['opensensor:valid_when'].equals)}`).join(', '));
 };
 
+// A File Item of a later patch without what that patch can have added to the one that the pinned profile builds. That is a key
+// which the profile never writes in such a place, a link with a new rel and another extension. A key that it writes for
+// another column, or an opensensor: key that the pinned schemas know, stays, and so does each entry of any other list.
+const withoutNew = (item, built) => {
+  // The place of a key is the name of what holds it, so all columns count as one place.
+  const written = new Set();
+  const learn = (value, name) => {
+    if (Array.isArray(value)) for (const one of value) learn(one, name);
+    else if (value !== null && typeof value === 'object') {
+      for (const [key, one] of Object.entries(value)) {
+        written.add(`${name}/${key}`);
+        learn(one, key);
+      }
+    }
+  };
+  learn(built, '');
+  // Only as deep as the built one goes, since the given one can nest without end.
+  const keep = (given, want, name) => {
+    if (Array.isArray(given) && Array.isArray(want)) {
+      const list = name === 'stac_extensions' ? given.filter((url) => want.includes(url))
+        : name === 'links' ? given.filter((link) => want.some(({ rel }) => rel === link?.rel)) : given;
+      return list.map((one, i) => keep(one, want[i], name));
+    }
+    if (given === null || want === null || typeof given !== 'object' || typeof want !== 'object' || Array.isArray(given) || Array.isArray(want)) return given;
+    return Object.fromEntries(Object.entries(given).filter(([key]) => Object.hasOwn(want, key) || key.startsWith('opensensor:') || written.has(`${name}/${key}`))
+      .map(([key, one]) => [key, Object.hasOwn(want, key) ? keep(one, want[key], key) : one]));
+  };
+  return keep(item, built, '');
+};
+
 // The File Item against the bytes, and against the one the profile builds from the rows. rows is undefined when they
 // could not be read.
 export const compareRows = async ({ report, spec, collection }, bytes, rows, facts, item, itemPath) => {
@@ -357,7 +387,8 @@ export const compareRows = async ({ report, spec, collection }, bytes, rows, fac
     return;
   }
   const groups = new Map();
-  for (const text of spec.canonical.differences(item, built.item)) {
+  const given = spec.isLater(spec.versionOf(item)) ? withoutNew(item, built.item) : item;
+  for (const text of spec.canonical.differences(given, built.item)) {
     if (!facts.sameTemplate && text.startsWith('.assets.data.table:columns')) continue;
     const rule = RULE_OF.find(([pattern]) => pattern.test(text))?.[1] ?? 'ITM-011';
     if (!groups.has(rule)) groups.set(rule, []);
