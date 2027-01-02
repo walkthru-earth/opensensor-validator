@@ -82,7 +82,8 @@ const makeVersions = (published) => {
       const patch = others.find(({ full, minor: own }) => own === minor && profiles.has(full) && schemas.has(full))?.full;
       if (patch !== undefined) {
         // One that it names twice stays there twice, which is a fault. A single schema of the pin beside them says nothing more.
-        const left = named.flatMap((one, i) => (parts[i]?.full === patch ? [pinnedOf(i)] : parts[i]?.full === version ? [] : [one]));
+        const isSpare = (one, i) => parts[i]?.full === version && named.indexOf(one) === named.lastIndexOf(one);
+        const left = named.flatMap((one, i) => (parts[i]?.full === patch ? [pinnedOf(i)] : isSpare(one, i) ? [] : [one]));
         return same({ ...doc, stac_extensions: left });
       }
       if (other) return found(other.full, all());

@@ -117,6 +117,16 @@ test('a name of an extension counts the same beside another patch', async (t) =>
       assert.deepEqual(errors.map(([rule]) => rule), ['OST-DOC-002'], String(of));
       assert.match(errors[0][2], /duplicate items/);
     }
+    // So is a schema of the pinned version that is there twice beside them.
+    for (const name of ['schema', 'profile']) {
+      const twice = new Copy(t);
+      setVersion(twice, version);
+      const again = `https://walkthru-earth.github.io/stac-opensensor/v${PINNED}/${name}.json`;
+      twice.json(collection, (d) => { d.stac_extensions.push(again, again); });
+      const errors = errorsOf(await validate(twice.root));
+      assert.ok(errors.length > 0 && errors.every(([, path]) => path === collection), `${version} ${name}`);
+      assert.ok(errors.some(([rule, , message]) => rule === 'OST-DOC-002' && /duplicate items/.test(message)));
+    }
   }
 });
 
