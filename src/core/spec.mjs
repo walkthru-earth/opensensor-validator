@@ -44,35 +44,57 @@ export const isLarge = (doc, bytes) => {
 const MAX_YEARS = 9999;
 const yearOf = (text) => (typeof text === 'string' ? Number(text.slice(0, 4)) : NaN);
 
-// A document of another version of the spec breaks the schemas once for each extension that it names, which tells a reader
-// nothing. So the version is named in one sentence, and the rest is checked as if it was of the pinned version.
-const VERSION = '(\\d{1,5}\\.\\d{1,5})\\.\\d{1,5}';
+// A patch of the spec changes nothing that an older file says, so each patch of the pinned minor version is checked as the
+// pinned one. A document of another minor version breaks the schemas once for each extension that it names, which tells a
+// reader nothing. So that version is named in one sentence, and the rest is checked as if it was of the pinned version.
+const NUMBER = '(?:0|[1-9]\\d{0,4})';
+const VERSION = `(?<minor>${NUMBER}\\.${NUMBER})\\.${NUMBER}`;
 const makeVersions = (published) => {
   const [, base, version] = /^(.*\/v)([^/]+)\/$/.exec(published);
-  const url = new RegExp(`^${base.replaceAll('.', '\\.')}(${VERSION})/(schema|profile)\\.json$`);
+  const url = new RegExp(`^${base.replaceAll('.', '\\.')}(?<full>${VERSION})/(?<name>schema|profile)\\.json$`);
   const wanted = ['schema.json', 'profile.json'].map((name) => `${published}${name}`);
-  const minorOf = (text) => new RegExp(`^${VERSION}$`).exec(text)?.[1];
-  const found = (other, doc) => ({
+  const minorOf = (text) => new RegExp(`^${VERSION}$`).exec(text)?.groups.minor;
+  const minor = minorOf(version);
+  const said = (sentence, doc) => ({
     doc,
-    errorsWith: (errors) => [`it is written for stac-opensensor v${other} and this tool checks only v${version}. That alone does not mean that it is broken${errors.length > 0 ? `. Checked as v${version} it also has these faults, ${errors.join(', ')}` : ''}`],
+    isFit: false,
+    errorsWith: (errors) => [`${sentence}${errors.length > 0 ? `. Checked as v${version} it also has these faults, ${errors.join(', ')}` : ''}`],
   });
-  const same = (doc) => ({ doc, errorsWith: (errors) => errors });
+  const found = (other, doc) => said(`it is written for stac-opensensor v${other} and this tool checks only v${minor}.x. That alone does not mean that it is broken`, doc);
+  const same = (doc) => ({ doc, isFit: true, errorsWith: (errors) => errors });
   return {
     wanted,
-    // The document as one of the pinned version, and its errors with that sentence. One that names both schemas of the pin
-    // or no other version stays as it is, and so does a Catalog, since it has no schema in the profile.
+    // The document as one of the pinned version, and its errors with a sentence when it is none. isFit is false then. One
+    // that names both schemas of the pin or no other version stays as it is, and so does a Catalog, since it has no schema in
+    // the profile.
     document: (doc) => {
       const named = Array.isArray(doc.stac_extensions) && doc.type !== 'Catalog' ? doc.stac_extensions : [];
-      const versions = named.map((one) => (typeof one === 'string' ? url.exec(one)?.[1] : undefined));
-      const other = versions.find((one) => one !== undefined && one !== version);
-      if (other === undefined || wanted.every((one) => named.includes(one))) return same(doc);
-      const extensions = named.map((one, i) => (versions[i] === undefined ? one : one.replace(`/v${versions[i]}/`, `/v${version}/`)));
-      return found(other, { ...doc, stac_extensions: [...new Set(extensions)] });
+      // What each entry names, as { full, minor, name }, or undefined for another extension.
+      const parts = named.map((one) => (typeof one === 'string' ? url.exec(one)?.groups : undefined));
+      const others = parts.filter((one) => one !== undefined && one.full !== version);
+      if (others.length === 0 || wanted.every((one) => named.includes(one))) return same(doc);
+      const pinnedOf = (i) => `${published}${parts[i].name}.json`;
+      // Each one once, since it can name the same schema of two versions.
+      const all = () => ({ ...doc, stac_extensions: [...new Set(named.map((one, i) => (parts[i] ? pinnedOf(i) : one)))] });
+      const other = others.find((one) => one.minor !== minor);
+      const versionsOf = (name) => new Set(parts.filter((one) => one?.name === name).map(({ full }) => full));
+      const [profiles, schemas] = ['profile', 'schema'].map(versionsOf);
+      const patch = others.find(({ full, minor: own }) => own === minor && profiles.has(full) && schemas.has(full))?.full;
+      if (patch !== undefined) {
+        // One that it names twice stays there twice, which is a fault. A single schema of the pin beside them says nothing more.
+        const isSpare = (one, i) => parts[i]?.full === version && named.indexOf(one) === named.lastIndexOf(one);
+        const left = named.flatMap((one, i) => (parts[i]?.full === patch ? [pinnedOf(i)] : isSpare(one, i) ? [] : [one]));
+        return same({ ...doc, stac_extensions: left });
+      }
+      if (other) return found(other.full, all());
+      // One of the two alone is missed by the schemas, as for the pinned version.
+      if (profiles.size === 0 || schemas.size === 0) return same(all());
+      return said(`it names profile.json of v${[...profiles][0]} and schema.json of v${[...schemas][0]}, and a document has both of one version`, all());
     },
     // The same for the opensensor key of a data file. Its schema takes any patch of the minor.
     footer: (doc) => {
-      const minor = typeof doc?.version === 'string' ? minorOf(doc.version) : undefined;
-      return minor === undefined || minor === minorOf(version) ? same(doc) : found(doc.version, { ...doc, version });
+      const own = typeof doc?.version === 'string' ? minorOf(doc.version) : undefined;
+      return own === undefined || own === minor ? same(doc) : found(doc.version, { ...doc, version });
     },
   };
 };
@@ -142,6 +164,11 @@ export const makeSpec = ({ pin, checks, canonical, portolan, schemas, profile: p
     profile: (file, given, large = false) => {
       const { doc, errorsWith } = versions.document(given);
       return errorsWith(profileErrors(file, doc, large));
+    },
+    // A document of another patch as one of the pinned version, to compare it with one that the code of the spec builds.
+    asPinned: (given) => {
+      const { doc, isFit } = versions.document(given);
+      return isFit ? doc : given;
     },
     // The columns of a Collection are those of its template, so the template check holds for them too.
     columnErrors: (doc) => checks.templateColumnErrors(doc, registries.columnRegistry),
