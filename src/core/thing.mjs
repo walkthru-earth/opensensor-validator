@@ -119,6 +119,8 @@ export const readDocument = async (run, store, path, kind, isUnlisted) => {
     const { errors, unknown } = spec.stac(doc, large);
     if (errors.length > 0) report.add('DOC-002', label, errors.join(', '));
     if (unknown.length > 0) report.add('DOC-003', label, unknown.join(', '));
+    // Stays undefined when a limit stops this, since its new fields would then look like faults.
+    known = undefined;
     known = spec.known(doc, large);
     const profile = spec.profile(path, known, large);
     if (kind === 'collection') profile.push(...spec.columnErrors(known));
