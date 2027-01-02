@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { mkdirSync } from 'node:fs';
 import { MODES, RULES, exitCodeOf, validate } from '../src/index.mjs';
-import { CORES3, Copy, DAY, EPAPER, FILE, FIXTURE, MONTH } from './store.mjs';
+import { CORES3, Copy, DAY, EPAPER, FILE, FIXTURE, MONTH, setVersion } from './store.mjs';
 
 // The fixture keeps the real Collections and only four of their files, so their extent is wider than the store.
 const BASE = ['COL-006', 'PQT-011'];
@@ -71,6 +71,13 @@ const cases = [
   ['the glob names another Thing', (s) => s.json(collection, (d) => { d['partition:glob'] = d['partition:glob'].replace('thing=c8', 'thing=c7'); }), { json: ['COL-007', 'FIL-003'] }],
   ['the template link is old', (s) => s.json(collection, (d) => { d.links.find((l) => l.title === 'Board template')['file:checksum'] = `1220${'0'.repeat(64)}`; }), { header: ['COL-008', 'PQT-015'] }],
   ['the Collection names another mobility than the newest file', (s) => s.json(collection, (d) => { d['opensensor:mobility'] = 'moving'; }), { json: ['COL-009'] }],
+  ['the Collection says indoors and its newest file says nothing', (s) => {
+    setVersion(s, '0.2.1', [collection]);
+    s.json(collection, (d) => { d['opensensor:placement'] = 'indoor'; });
+  }, { json: ['COL-011', 'COL-013'] }],
+  ['the newest file is of another patch than the Collection', (s) => setVersion(s, '0.2.1', [item, parquet]), { json: ['COL-013'] }],
+  ['an older file is of a patch that this tool does not know', (s) => setVersion(s, '0.2.99', ['json', 'parquet'].map((end) => `${DAY}/data_0300.${end}`)), { json: ['DOC-004'] }],
+  ['a fixed Thing of v0.2.1 says neither indoors nor outdoors', (s) => setVersion(s, '0.2.1', [collection, item, parquet]), { json: ['COL-012'] }],
   ['the address of the store has a path', (s) => s.json(collection, (d) => { d['storage:schemes'].upload.platform += '/x'; }), { json: ['COL-001'] }],
   ['the address of the store has a query', (s) => s.json(collection, (d) => { d['storage:schemes'].upload.platform += '?x'; }), { json: ['COL-001'] }],
   ['the region of the store has capital letters', (s) => s.json(collection, (d) => { d['storage:schemes'].upload.region = 'US-West-2'; }), { json: ['COL-001'] }],

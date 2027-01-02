@@ -72,6 +72,19 @@ const parseError = (e) => {
   return /end of JSON/.test(e.message) ? 'it is not JSON, it ends too early' : 'it is not JSON';
 };
 
+// A later patch of the spec only adds to the pinned one, so its files are checked as far as they are known here. This says it
+// once for each Thing. The versions are only known when the whole Thing was read, so the text is made at the end.
+const MAX_VERSIONS = 5;
+export const noteLater = ({ report, spec, laterPatches }, store, version) => {
+  if (!laterPatches || !spec.isLater(version)) return;
+  laterPatches.add(version);
+  report.add('DOC-004', store.label(''), () => {
+    const all = [...laterPatches].sort((a, b) => a.split('.')[2] - b.split('.')[2]).map((one) => `v${one}`);
+    const more = all.length > MAX_VERSIONS ? ` and ${all.length - MAX_VERSIONS} more` : '';
+    return `it has files of stac-opensensor ${all.slice(0, MAX_VERSIONS).join(', ')}${more}, and a field that came after the pinned version is not checked`;
+  });
+};
+
 // Reads one STAC document and runs the checks that need only itself. null means missing, undefined means not usable.
 export const readDocument = async (run, store, path, kind, isUnlisted) => {
   const label = store.label(path);
@@ -99,15 +112,19 @@ export const readDocument = async (run, store, path, kind, isUnlisted) => {
     return parsed;
   }, isUnlisted);
   if (!doc) return doc;
+  // What the other checks see of a document of a later patch.
+  let known = doc;
   await attempt(run, label, undefined, () => {
+    noteLater(run, store, spec.versionOf(doc));
     const { errors, unknown } = spec.stac(doc, large);
     if (errors.length > 0) report.add('DOC-002', label, errors.join(', '));
     if (unknown.length > 0) report.add('DOC-003', label, unknown.join(', '));
-    const profile = spec.profile(path, doc, large);
-    if (kind === 'collection') profile.push(...spec.columnErrors(doc));
+    known = spec.known(doc, large);
+    const profile = spec.profile(path, known, large);
+    if (kind === 'collection') profile.push(...spec.columnErrors(known));
     if (profile.length > 0) report.add(PROFILE_RULE[kind], label, profile.join(', '));
   });
-  return doc;
+  return known;
 };
 
 // README.md and AGENTS.md beside a Catalog or a Collection.
@@ -522,6 +539,7 @@ const checkPair = async (run, store, stem, { listed, linked, hint, late }) => {
   report.counts.rows += summary.rows;
   await attempt(run, dataLabel, undefined, async () => {
     pair.facts = checkFooter(run, { path: dataLabel, slot: slotOf(stem) }, read, summary);
+    noteLater(run, store, pair.facts.footer?.version);
     if (hasItem) return;
     const { wanted, reason } = itemWanted(pair.facts);
     if (!wanted) {
@@ -637,34 +655,46 @@ const checkSeries = (run, store, pairs, again) => {
   else report.add('COL-008', store.label('collection.json'), `the newest file is ${newest.facts.path}`, { expected: want, actual: now });
 };
 
-// The mobility of the Collection against the newest file with a File Item, the latest file of PROFILE.md. A Thing can change
-// from fixed to moving and back, and its finished files stay as they are, so only that one counts. A file with no located row
-// has no Item and never counts, also when a Thing that moves and has no fix yet writes only such files. This is a warning,
-// since a board writes the file first and the Collection after it. So what cannot be judged here is left out and does not make
-// the run incomplete. again is as above.
+// The mobility, the placement and the version of the Collection against the newest file with a File Item, the latest file of PROFILE.md. All
+// can change, and the finished files stay as they are, so only that one counts. A file with no located row has no Item and
+// never counts, also when a Thing that moves and has no fix yet writes only such files. These are warnings, since a board
+// writes the file first and the Collection after it. So what cannot be judged here is left out and does not make the run
+// incomplete. again is as above.
 const mobilityOf = (value) => (['fixed', 'moving'].includes(value) ? value : undefined);
-const checkMobility = (run, store, pairs, again) => {
+const sayOf = (doc) => (doc?.type === 'Feature' ? doc.properties : doc);
+// null is a document that says nothing, which is no fault. undefined is a word that cannot be used and has its own finding.
+const placementOf = (value) => (value === undefined ? null : ['indoor', 'outdoor'].includes(value) ? value : undefined);
+// Each one from a footer, or from a Collection or the properties of a File Item. undefined is nothing that can be used.
+const WORDS = [
+  { rule: 'COL-009', key: 'mobility', of: (spec, doc, footer) => mobilityOf(footer ? footer.thing.mobility : sayOf(doc)?.['opensensor:mobility']) },
+  { rule: 'COL-011', key: 'placement', of: (spec, doc, footer) => placementOf(footer ? footer.thing.placement : sayOf(doc)?.['opensensor:placement']) },
+  { rule: 'COL-013', key: 'version', of: (spec, doc, footer) => (footer ? footer.version : spec.versionOf(doc)) },
+];
+const checkWords = (run, store, pairs, again) => {
   const { report, spec, collection, hasFuture, isComing } = run;
   const { microsOf, latestFile } = spec.canonical;
-  const [before, now] = [collection, again].map((doc) => mobilityOf(doc?.['opensensor:mobility']));
-  // A file that was left out is newer, and the Collection can be right for that one.
-  if (before === undefined || now === undefined || hasFuture) return;
+  const label = store.label('collection.json');
   const files = pairs.filter(({ hasItem }) => hasItem).map(({ stem, item, facts }) => {
     const props = item?.properties;
     // The footer says it, and the File Item when there is no footer to use.
-    const mobility = mobilityOf(facts?.footer?.thing.mobility ?? props?.['opensensor:mobility']);
+    const words = Object.fromEntries(WORDS.map(({ key, of }) => [key, of(spec, item, facts?.footer)]));
     const end = facts?.end ?? (typeof props?.end_datetime === 'string' ? microsOf(props.end_datetime) : NaN);
-    return { name: stem.slice(stem.lastIndexOf('/') + 1), window: slotOf(stem), end, stem, mobility, isKnown: item !== undefined && mobility !== undefined && !Number.isNaN(end) };
+    return { name: stem.slice(stem.lastIndexOf('/') + 1), window: slotOf(stem), end, stem, ...words, isKnown: item !== undefined && words.mobility !== undefined && !Number.isNaN(end) };
   });
   // The board can still be about to write the Collection, or has written it with the word of a file that comes next.
   if (files.some(({ stem, end }) => isComing(stem, end))) return;
   const known = files.filter((file) => file.isKnown);
-  if (known.length === 0) return;
-  const newest = latestFile(known);
-  if ([before, now].includes(newest.mobility)) return;
-  // Without a newer file nothing is known about the Collection.
-  if (files.some((file) => !file.isKnown && file.window >= newest.window)) return;
-  report.add('COL-009', store.label('collection.json'), `the newest file with a File Item is ${store.label(`${newest.stem}.parquet`)}`, { expected: newest.mobility, actual: now });
+  const last = known.length > 0 ? latestFile(known) : undefined;
+  // Without a newer file nothing is known about the Collection. It can also be right for one that was left out.
+  const newest = last === undefined || hasFuture || files.some((file) => !file.isKnown && file.window >= last.window) ? undefined : last;
+  for (const { rule, key, of } of WORDS) {
+    const [before, now] = [collection, again].map((doc) => of(spec, doc));
+    if (newest?.[key] === undefined || before === undefined || now === undefined || [before, now].includes(newest[key])) continue;
+    report.add(rule, label, `the newest file with a File Item is ${store.label(`${newest.stem}.parquet`)}`, { expected: newest[key], actual: now });
+  }
+  // No answer is no fault, since only the owner knows it. When the newest file has one, the warning above says so.
+  const isSilent = mobilityOf(again['opensensor:mobility']) === 'fixed' && placementOf(again['opensensor:placement']) === null;
+  if (isSilent && !newest?.placement && spec.canHavePlacement(again)) report.add('COL-012', label, 'it says neither indoor nor outdoor, and only the owner knows it');
 };
 
 // The files that were read against the Collection and against each other.
@@ -675,7 +705,7 @@ const checkPairs = async (given, store, pairs, listed, latest = given.collection
   const run = { ...given, isComing: comingOf(given, store, pairs, updated) };
   if (run.collection) await attempt(run, store.label('collection.json'), undefined, () => checkExtent({ ...run, collection: latest }, store, pairs, listed));
   await attempt(run, store.label(''), undefined, () => checkSeries(run, store, pairs, latest));
-  await attempt(run, store.label('collection.json'), undefined, () => checkMobility(run, store, pairs, latest));
+  if (run.collection && latest) await attempt(run, store.label('collection.json'), undefined, () => checkWords(run, store, pairs, latest));
 };
 
 // Checks the linked documents that the listing does not have. gone has each one as { path, kind, message, isNew, isLater,
@@ -765,7 +795,7 @@ const checkLateLinks = async (run, store, pairs, linked, opened, files) => {
 };
 
 // What the rules that a newer Collection can settle speak of.
-const OF_COLLECTION = { 'COL-003': 'extent', 'COL-004': 'extent', 'COL-005': 'extent', 'COL-008': 'template', 'COL-009': 'mobility' };
+const OF_COLLECTION = { 'COL-003': 'extent', 'COL-004': 'extent', 'COL-005': 'extent', 'COL-008': 'template', 'COL-009': 'mobility', 'COL-011': 'placement', 'COL-013': 'version' };
 
 // Compares the files as checkPairs does and keeps the findings until tell, since a late Item can change them. When the
 // last read of the Collection failed, a fault that it could explain is no fault. It is named and the run is not complete.
@@ -1158,7 +1188,7 @@ export const checkThing = async (parent, store, thing) => {
   const { report, options } = parent;
   report.counts.things += 1;
   const label = store.label('collection.json');
-  const run = { ...parent, laterLinks: [], goneReads: 0, leftovers: 0, newer: new Set(), noData: new Set() };
+  const run = { ...parent, laterLinks: [], goneReads: 0, leftovers: 0, newer: new Set(), noData: new Set(), laterPatches: new Set() };
   // A store that says 403 for a missing object can still have a listing that shows that the Collection is not there.
   let collection = await readDocument(run, store, 'collection.json', 'collection', options.thing ? unlisted(run, store) : undefined);
   if (collection === null && !options.thing) report.add('LNK-001', label, 'the Thing has no Collection');
